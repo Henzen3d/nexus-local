@@ -429,6 +429,11 @@ export function ChatWindow() {
     return () => window.clearTimeout(timer)
   }, [highlightMessageId, messages, setHighlightMessageId])
 
+  // "Pinned ao final": só seguimos o stream/scroll automático se o usuário
+  // estiver no fim da conversa. Scroll manual para cima libera o follow,
+  // permitindo ler a resposta do topo durante o streaming.
+  const [stickToBottom, setStickToBottom] = useState(true)
+
   useEffect(() => {
     const container = messagesAreaRef.current
     if (!container) return
@@ -439,7 +444,9 @@ export function ChatWindow() {
     if (highlightMessageId) return
 
     if (messageCountChanged) {
-      container.scrollTop = container.scrollHeight
+      if (stickToBottom) {
+        container.scrollTop = container.scrollHeight
+      }
       return
     }
 
@@ -454,7 +461,7 @@ export function ChatWindow() {
         block: 'end',
       })
     }
-  }, [messages, isStreaming, highlightMessageId])
+  }, [messages, isStreaming, highlightMessageId, stickToBottom])
 
   const [showScrollBottom, setShowScrollBottom] = useState(false)
 
@@ -464,6 +471,7 @@ export function ChatWindow() {
     const threshold = 180
     const isNearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < threshold
     setShowScrollBottom(!isNearBottom)
+    setStickToBottom(isNearBottom)
   }, [])
 
   const scrollToBottom = useCallback(() => {
@@ -484,6 +492,8 @@ export function ChatWindow() {
     if (!isGenerating) return
     const container = messagesAreaRef.current
     if (!container) return
+    // Usuário acabou de enviar: estava no fim → retomamos o follow
+    setStickToBottom(true)
     container.scrollTop = container.scrollHeight
   }, [isGenerating])
 
@@ -729,7 +739,7 @@ export function ChatWindow() {
                 </div>
               </div>
             )}
-            {isStreaming && <StreamingTail sentinelRef={bottomSentinelRef} messagesAreaRef={messagesAreaRef} />}
+            {isStreaming && <StreamingTail sentinelRef={bottomSentinelRef} messagesAreaRef={messagesAreaRef} stickToBottom={stickToBottom} />}
           </>
         )}
         {(() => {

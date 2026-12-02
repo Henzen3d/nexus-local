@@ -242,7 +242,9 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
     textareaRef.current?.focus()
   }, [activeConversationId, isMobile])
 
-  // Retorna foco quando o streaming termina no desktop
+  // Retorna foco quando o streaming termina no desktop. No mobile, NÃO foca:
+  // o foco automático abre o teclado virtual, empurra a viewport e esconde a
+  // resposta que o usuário está lendo.
   const prevIsStreaming = useRef(isStreaming)
   const prevEnhancing = useRef(enhancing)
 
@@ -251,6 +253,7 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
     const isBusy = isStreaming || enhancing
 
     if (wasBusy && !isBusy) {
+      if (isMobile) return
       const timer = setTimeout(() => {
         textareaRef.current?.focus()
       }, 50)
@@ -259,7 +262,7 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
 
     prevIsStreaming.current = isStreaming
     prevEnhancing.current = enhancing
-  }, [isStreaming, enhancing])
+  }, [isStreaming, enhancing, isMobile])
 
   useEffect(() => {
     api.getEnhancerConfig().then((cfg) => {

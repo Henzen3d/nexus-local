@@ -8,15 +8,17 @@ const scrollBehavior = streamScrollBehavior(true)
 export const StreamingTail = React.memo(function StreamingTail({
   sentinelRef,
   messagesAreaRef,
+  stickToBottom,
 }: {
   sentinelRef: RefObject<HTMLDivElement | null>
   messagesAreaRef: RefObject<HTMLDivElement | null>
+  stickToBottom: boolean
 }) {
   const streamingContent = useStore((s) => s.streamingContent)
   const isStreaming = useStore((s) => s.isStreaming)
 
   useEffect(() => {
-    if (!streamingContent) return
+    if (!streamingContent || !stickToBottom) return
     const container = messagesAreaRef.current
     if (!container) return
     const threshold = 180
@@ -28,7 +30,7 @@ export const StreamingTail = React.memo(function StreamingTail({
       behavior: scrollBehavior,
       block: 'end',
     })
-  }, [streamingContent, sentinelRef, messagesAreaRef])
+  }, [streamingContent, stickToBottom, sentinelRef, messagesAreaRef])
 
   if (!isStreaming) return null
   return <StreamingBubble content={streamingContent} />
