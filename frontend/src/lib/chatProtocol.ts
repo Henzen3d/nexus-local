@@ -305,6 +305,11 @@ export function decodeChatFrame(raw: string): WSMessage | null {
             ? (obj.memory_used.filter((item) => objectRecord(item) && nonEmptyString(item.fact)) as StreamEndSuccessMessage['memory_used'])
             : undefined,
           memory_none_relevant: optionalBoolean(obj.memory_none_relevant),
+          project_sources: Array.isArray(obj.project_sources)
+            ? (obj.project_sources.filter(
+                (item) => objectRecord(item) && nonEmptyString(item.id) && (item.kind === 'chat' || item.kind === 'file'),
+              ) as StreamEndSuccessMessage['project_sources'])
+            : undefined,
           turn_status: optionalString(obj.turn_status),
           web_search_used: optionalBoolean(obj.web_search_used),
           web_search_query: optionalString(obj.web_search_query),

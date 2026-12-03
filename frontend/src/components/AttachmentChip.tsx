@@ -1,18 +1,42 @@
-import { FileText, Image, FileCode, X, Download, Eye, Paperclip } from 'lucide-react'
+import { FileText, Image, FileCode, X, Download, FolderPlus, Check } from 'lucide-react'
 import type { Attachment } from '../types'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { api } from '../api/client'
+import { useStore } from '../store/useStore'
 
 interface Props {
   attachment: Attachment
   readonly?: boolean
   onRemove?: () => void
+  projectId?: string | null
 }
 
-export function AttachmentChip({ attachment, readonly = false, onRemove }: Props) {
+export function AttachmentChip({ attachment, readonly = false, onRemove, projectId }: Props) {
   const { t } = useTranslation()
+  const showToast = useStore((s) => s.showToast)
+  const storeProjectId = useStore((s) => s.activeProjectId)
+  const targetProjectId = projectId !== undefined ? projectId : storeProjectId
   const [lightboxOpen, setLightboxOpen] = useState(false)
   const [docPreviewOpen, setDocPreviewOpen] = useState(false)
+  const [promoting, setPromoting] = useState(false)
+  const [promoted, setPromoted] = useState(false)
+
+  const handlePromoteToProject = async (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!targetProjectId || promoting || promoted) return
+    setPromoting(true)
+    try {
+      await api.promoteAttachmentToProject(targetProjectId, attachment.id)
+      setPromoted(true)
+      showToast(t('projects.promotedAttachment', { defaultValue: 'Arquivo disponibilizado no projeto' }), 'success')
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : t('projects.promoteError', { defaultValue: 'Não foi possível adicionar ao projeto' })
+      showToast(msg, msg.includes('duplicado') ? 'info' : 'error')
+    } finally {
+      setPromoting(false)
+    }
+  }
 
   const formatSize = (bytes: number) => {
     if (bytes === 0) return '0 B'
@@ -87,6 +111,22 @@ export function AttachmentChip({ attachment, readonly = false, onRemove }: Props
 
         {readonly ? (
           <div className="attachment-chip-actions">
+            {targetProjectId && attachment.file_type === 'document' && (
+              <button
+                type="button"
+                className="attachment-chip-action-btn custom-tooltip-trigger tooltip-up"
+                onClick={handlePromoteToProject}
+                disabled={promoting || promoted}
+                data-tooltip={
+                  promoted
+                    ? t('projects.promotedAttachment', { defaultValue: 'Disponível no projeto' })
+                    : t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })
+                }
+                aria-label={t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+              >
+                {promoted ? <Check size={12} /> : <FolderPlus size={12} />}
+              </button>
+            )}
             <button 
               type="button" 
               className="attachment-chip-action-btn custom-tooltip-trigger tooltip-up"
@@ -97,17 +137,35 @@ export function AttachmentChip({ attachment, readonly = false, onRemove }: Props
             </button>
           </div>
         ) : (
-          <button 
-            type="button" 
-            className="attachment-chip-remove custom-tooltip-trigger tooltip-up" 
-            onClick={(e) => {
-              e.stopPropagation()
-              onRemove?.()
-            }}
-            data-tooltip={t('common.remove')}
-          >
-            <X size={12} />
-          </button>
+          <div className="attachment-chip-actions">
+            {targetProjectId && attachment.file_type === 'document' && (
+              <button
+                type="button"
+                className="attachment-chip-action-btn custom-tooltip-trigger tooltip-up"
+                onClick={handlePromoteToProject}
+                disabled={promoting || promoted}
+                data-tooltip={
+                  promoted
+                    ? t('projects.promotedAttachment', { defaultValue: 'Disponível no projeto' })
+                    : t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })
+                }
+                aria-label={t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+              >
+                {promoted ? <Check size={12} /> : <FolderPlus size={12} />}
+              </button>
+            )}
+            <button 
+              type="button" 
+              className="attachment-chip-remove custom-tooltip-trigger tooltip-up" 
+              onClick={(e) => {
+                e.stopPropagation()
+                onRemove?.()
+              }}
+              data-tooltip={t('common.remove')}
+            >
+              <X size={12} />
+            </button>
+          </div>
         )}
       </div>
 

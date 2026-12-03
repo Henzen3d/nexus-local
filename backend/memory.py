@@ -2,6 +2,9 @@ import datetime
 import json
 import re
 import hashlib
+import sqlite3
+from dataclasses import dataclass
+from typing import Literal, Optional
 import aiosqlite
 from backend.database import (
     add_memory_fact,
@@ -796,51 +799,148 @@ async def _get_extractor_provider_and_model(db, fallback_provider_id: str, fallb
     return await resolve_utility_model(db, user_id, fallback_provider_id, fallback_model_id)
 
 
-async def extract_user_memory_background(
-    user_id: str, conversation_id: str, model_id: str, provider_id: str
-):
-    """
-    Runs in the background after each assistant response to extract durable facts or
-    preferences about the user from the most recent messages.
-    Implements: fact_key UPSERT, action:forget (soft-delete), model waterfall, and token cap.
-    """
+_UNSET_SCOPE = object()
+
+
+@dataclass
+class ExtractOutcome:
+    status: Literal["ok", "empty_ok", "transient_error", "terminal_error", "disabled"]
+    error_code: Optional[str] = None
+    retry_after: Optional[float] = None
+    saved: int = 0
+    forgotten: int = 0
+    repaired: int = 0
+    processed_rowid: Optional[int] = None
+
+
+async def _read_profile_memory_state(db: aiosqlite.Connection, user_id: str) -> tuple[bool, int]:
+    """Lê (memory_enabled, memory_epoch) do usuário em conexão aberta."""
     try:
-        # 1. Fetch last 12 messages and resolve provider/model — open/close DB fast
+        async with db.execute(
+            "SELECT COALESCE(memory_enabled, 1), COALESCE(memory_epoch, 0) FROM user_profiles WHERE user_id = ?",
+            (user_id,),
+        ) as cur:
+            row = await cur.fetchone()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        try:
+            async with db.execute(
+                "SELECT COALESCE(memory_enabled, 1) FROM user_profiles WHERE user_id = ?",
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return True, 0
+            return bool(row[0]), 0
+        except Exception:
+            return True, 0
+    if row is None:
+        return True, 0
+    return bool(row[0]), int(row[1] or 0)
+
+
+def _classify_extractor_error(err: BaseException) -> tuple[str, str, Optional[float]]:
+    """Classifica exceção do extrator em ('transient_error'|'terminal_error', code, retry_after)."""
+    if is_missing_model_error(err):
+        return "terminal_error", "model_not_found", None
+    msg = str(err).lower()
+    retry_after = getattr(err, "retry_after", None)
+    if retry_after is not None:
+        try:
+            retry_after = float(retry_after)
+        except Exception:
+            retry_after = None
+    if "429" in msg or "rate limit" in msg or "too many requests" in msg or type(err).__name__ == "RateLimitError":
+        return "transient_error", "rate_limit_429", retry_after or 30.0
+    if any(k in msg for k in ("401", "403", "invalid_api_key", "unauthorized", "forbidden", "invalid_request")):
+        return "terminal_error", "auth_or_invalid_request", None
+    if any(k in msg for k in ("timeout", "timed out", "connection", "502", "503", "504", "500", "temporarily")):
+        return "transient_error", type(err).__name__.lower(), None
+    return "transient_error", type(err).__name__.lower(), None
+
+
+async def run_memory_extraction_for_turn(
+    user_id: str,
+    conversation_id: str,
+    model_id: str,
+    provider_id: str,
+    *,
+    target_message_id: Optional[str] = None,
+    expected_memory_epoch: Optional[int] = None,
+    expected_project_id: object = _UNSET_SCOPE,
+    validate_job_lease: Optional[tuple[str, str]] = None,
+) -> ExtractOutcome:
+    """
+    Executa extração de memória com escopo e ordem estáveis até o turno alvo,
+    revalidando permissões/configuração antes da chamada ao LLM e antes de gravar.
+    """
+    from backend.memory_lock import memory_pipeline_lock
+
+    try:
+        # 1. Fetch messages up to target turn & validate permissions/settings — short DB read
         conv_project_id = None
         conv_project_tag = None
-        async with aiosqlite.connect(DB_PATH) as db:
+        effective_rowid: Optional[int] = None
+        effective_ts: Optional[str] = None
+        resolved_provider_id = provider_id
+
+        async with aiosqlite.connect(DB_PATH, timeout=10.0) as db:
             if not await is_memory_extractor_enabled(db):
-                return
+                return ExtractOutcome("disabled", "extractor_disabled")
+
+            mem_enabled, current_epoch = await _read_profile_memory_state(db, user_id)
+            if not mem_enabled:
+                return ExtractOutcome("disabled", "user_memory_disabled")
+            if expected_memory_epoch is not None and current_epoch != int(expected_memory_epoch):
+                return ExtractOutcome("disabled", "memory_epoch_changed")
+
             try:
                 async with db.execute(
-                    "SELECT project_id, project_tag FROM conversations WHERE id = ? AND user_id = ?",
-                    (conversation_id, user_id),
+                    "SELECT user_id, project_id, project_tag FROM conversations WHERE id = ?",
+                    (conversation_id,),
                 ) as cur:
                     crow = await cur.fetchone()
-                if crow:
-                    conv_project_id = crow[0] or None
-                    conv_project_tag = crow[1] or None
             except Exception:
-                conv_project_id = None
-                conv_project_tag = None
+                crow = None
+            if not crow or crow[0] != user_id:
+                return ExtractOutcome("terminal_error", "conversation_not_found")
+            conv_project_id = crow[1] or None
+            conv_project_tag = crow[2] or None
+            if expected_project_id is not _UNSET_SCOPE and conv_project_id != expected_project_id:
+                return ExtractOutcome("disabled", "scope_changed")
+
+            anchor_rowid: Optional[int] = None
+            if target_message_id:
+                async with db.execute(
+                    "SELECT rowid, created_at FROM messages WHERE id = ? AND conversation_id = ?",
+                    (target_message_id, conversation_id),
+                ) as cur:
+                    mrow = await cur.fetchone()
+                if not mrow:
+                    return ExtractOutcome("terminal_error", "target_message_deleted")
+                anchor_rowid = int(mrow[0])
+                effective_ts = mrow[1]
 
             async with db.execute(
-                """SELECT role, content FROM messages
+                """SELECT rowid, role, content, created_at FROM messages
                    WHERE conversation_id = ?
                      AND COALESCE(kind, 'normal') <> 'proactive'
-                   ORDER BY created_at DESC LIMIT 12""",
-                (conversation_id,)
+                     AND (? IS NULL OR rowid <= ?)
+                   ORDER BY rowid DESC LIMIT 12""",
+                (conversation_id, anchor_rowid, anchor_rowid),
             ) as cur:
                 rows = await cur.fetchall()
 
             if not rows:
-                return
+                return ExtractOutcome("empty_ok", processed_rowid=anchor_rowid)
 
-            rows.reverse()  # chronological order
+            rows.reverse()  # chronological order by rowid
+            effective_rowid = max(int(r[0]) for r in rows)
+            if not effective_ts:
+                effective_ts = rows[-1][3]
 
             # Build readable history
             history_text = ""
-            for role, content in rows:
+            for _rid, role, content, _ts in rows:
                 if isinstance(content, str):
                     text = content
                 elif isinstance(content, list):
@@ -856,17 +956,18 @@ async def extract_user_memory_background(
                 provider, model_name, source = await _get_extractor_provider_and_model(
                     db, provider_id, model_id, user_id
                 )
+                resolved_provider_id = getattr(provider, "provider_id", None) or provider_id
             except Exception as prov_err:
                 logger.error("[Memory Extractor] Erro ao resolver provider/modelo:", exc_info=prov_err)
-                return
+                return ExtractOutcome("transient_error", "provider_resolve_error")
             if await extractor_model_is_dead(db, model_name):
                 logger.info(
                     "[Memory Extractor] modelo %s indisponível; pulando até trocar o modelo",
                     model_name,
                 )
-                return
+                return ExtractOutcome("terminal_error", "dead_model")
 
-        # 2. Call the LLM (outside the DB connection to avoid holding it during network I/O)
+        # 2. Call the LLM (outside any DB connection to avoid holding locks during network I/O)
         messages = [
             {"role": "system", "content": _EXTRACTOR_SYSTEM},
             {"role": "user", "content": f"Conversa recente:\n{history_text}"},
@@ -876,9 +977,10 @@ async def extract_user_memory_background(
             async for token in provider.stream_chat(model=model_name, messages=messages, temperature=0.05):
                 full_response += str(token)
         except Exception as api_err:
-            if is_missing_model_error(api_err):
+            err_kind, err_code, retry_after = _classify_extractor_error(api_err)
+            if err_code == "model_not_found":
                 try:
-                    async with aiosqlite.connect(DB_PATH) as dead_db:
+                    async with aiosqlite.connect(DB_PATH, timeout=5.0) as dead_db:
                         await mark_extractor_model_dead(dead_db, model_name)
                 except Exception as mark_err:
                     logger.error("[Memory Extractor] falha ao pausar modelo morto:", exc_info=mark_err)
@@ -886,14 +988,20 @@ async def extract_user_memory_background(
                     "[Memory Extractor] modelo %s não existe; pausando novas tentativas até trocar o modelo",
                     model_name,
                 )
-                return
-            logger.error("[Memory Extractor] Erro na chamada ao LLM (source=%s):", source, exc_info=api_err)
-            return
+            elif err_code == "rate_limit_429" and resolved_provider_id:
+                try:
+                    from backend.ranking.token_bucket import token_bucket_manager
+                    await token_bucket_manager.on_rate_limit(resolved_provider_id)
+                except Exception:
+                    pass
+                logger.warning("[Memory Extractor] 429 rate limit (%s); cedendo prioridade.", resolved_provider_id)
+            else:
+                logger.error("[Memory Extractor] Erro na chamada ao LLM (source=%s):", source, exc_info=api_err)
+            return ExtractOutcome(err_kind, err_code, retry_after=retry_after)
 
         # 3. Clean up potential markdown fences & extract JSON array
         full_response = full_response.strip()
 
-        # Tenta extrair bloco ```json ... ``` se presente
         fenced_match = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", full_response, re.DOTALL)
         if fenced_match:
             candidate_json = fenced_match.group(1).strip()
@@ -904,7 +1012,6 @@ async def extract_user_memory_background(
             else:
                 candidate_json = full_response
         else:
-            # Tenta encontrar o array JSON mais externo
             bracket_match = re.search(r"\[\s*\{.*\}\s*\]", full_response, re.DOTALL)
             if bracket_match:
                 candidate_json = bracket_match.group(0).strip()
@@ -913,9 +1020,9 @@ async def extract_user_memory_background(
             else:
                 candidate_json = full_response
 
-        # 4. Parse and persist
+        parse_failed = False
+        items: list = []
         try:
-            # Se for uma resposta em prosa indicando ausência de fatos, trata como array vazio
             lower_resp = full_response.lower()
             no_fact_phrases = (
                 "não há fatos",
@@ -938,9 +1045,67 @@ async def extract_user_memory_background(
                 items = []
             else:
                 items = json.loads(candidate_json)
-
             if not isinstance(items, list):
                 items = []
+        except Exception as parse_err:
+            parse_failed = True
+            logger.warning(
+                "[Memory Extractor] error_code=memory_extract_parse_error phase=parse exc_type=%s response_len=%d conv_id=%s",
+                type(parse_err).__name__,
+                len(full_response or ""),
+                conversation_id,
+            )
+
+        # 4. Revalidate permissions, memory_enabled, epoch, scope, and lease BEFORE writing!
+        async with memory_pipeline_lock:
+            async with aiosqlite.connect(DB_PATH, timeout=10.0) as vdb:
+                if validate_job_lease is not None:
+                    job_id, lease_owner = validate_job_lease
+                    async with vdb.execute(
+                        "SELECT status, lease_owner, invalidated_at FROM background_jobs WHERE id = ?",
+                        (job_id,),
+                    ) as jcur:
+                        jrow = await jcur.fetchone()
+                    if not jrow or jrow[0] != "running" or jrow[1] != lease_owner or jrow[2] is not None:
+                        return ExtractOutcome("disabled", "lease_lost_or_invalidated")
+
+                if not await is_memory_extractor_enabled(vdb):
+                    return ExtractOutcome("disabled", "extractor_disabled")
+
+                mem_enabled, current_epoch = await _read_profile_memory_state(vdb, user_id)
+                if not mem_enabled:
+                    return ExtractOutcome("disabled", "user_memory_disabled")
+                if expected_memory_epoch is not None and current_epoch != int(expected_memory_epoch):
+                    return ExtractOutcome("disabled", "memory_epoch_changed")
+
+                async with vdb.execute(
+                    "SELECT user_id, project_id, project_tag FROM conversations WHERE id = ?",
+                    (conversation_id,),
+                ) as cur:
+                    crow2 = await cur.fetchone()
+                if not crow2 or crow2[0] != user_id:
+                    return ExtractOutcome("disabled", "conversation_deleted")
+                conv_project_id = crow2[1] or None
+                conv_project_tag = crow2[2] or None
+                if expected_project_id is not _UNSET_SCOPE and conv_project_id != expected_project_id:
+                    return ExtractOutcome("disabled", "scope_changed")
+
+                if target_message_id:
+                    async with vdb.execute(
+                        "SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?",
+                        (target_message_id, conversation_id),
+                    ) as mcur:
+                        if not await mcur.fetchone():
+                            return ExtractOutcome("disabled", "target_message_deleted")
+
+            if parse_failed:
+                try:
+                    await mark_conversation_memory_extracted(
+                        conversation_id, up_to_rowid=effective_rowid, extracted_at=effective_ts
+                    )
+                except Exception:
+                    pass
+                return ExtractOutcome("empty_ok", "parse_no_facts", processed_rowid=effective_rowid)
 
             saved = 0
             forgotten = 0
@@ -985,13 +1150,14 @@ async def extract_user_memory_background(
                     )
                     saved += 1
 
-            # Always stamp extraction time so idle job does not re-run forever on parse issues
+            # Update monotonic cursor ONLY up to the origin effectively processed
             try:
-                await mark_conversation_memory_extracted(conversation_id)
+                await mark_conversation_memory_extracted(
+                    conversation_id, up_to_rowid=effective_rowid, extracted_at=effective_ts
+                )
             except Exception as stamp_err:
                 logger.error("[Memory Extractor] stamp error:", exc_info=stamp_err)
 
-            # Repara confusão identidade×família mesmo se o extrator não salvou nada novo
             try:
                 repaired = await repair_identity_family_confusion(user_id)
             except Exception as rep_err:
@@ -1003,14 +1169,11 @@ async def extract_user_memory_background(
                     "[Memory Extractor] user=%s: +%s upserted, -%s forgotten, ~%s repaired",
                     user_id, saved, forgotten, repaired,
                 )
-                # Phase D: local extraction metrics
                 try:
                     from backend.database import increment_memory_extraction_stats
-
                     await increment_memory_extraction_stats(user_id)
                 except Exception as st_err:
                     logger.info("[Memory Stats] %s", st_err)
-                # Phase C2/E: refresh rolling summaries (deterministic + optional LLM)
                 try:
                     await refresh_memory_summaries(
                         user_id,
@@ -1021,24 +1184,30 @@ async def extract_user_memory_background(
                     )
                 except Exception as sum_err:
                     logger.error("[Memory Summaries] Erro ao atualizar resumos:", exc_info=sum_err)
-            else:
-                # Even with no new facts, mark extracted so idle job advances
-                pass
-        except Exception as parse_err:
-            logger.warning(
-                "[Memory Extractor] error_code=memory_extract_parse_error phase=parse exc_type=%s response_len=%d conv_id=%s",
-                type(parse_err).__name__,
-                len(full_response or ""),
-                conversation_id,
-            )
-            # Still mark extracted to avoid hammering the same dead JSON forever
-            try:
-                await mark_conversation_memory_extracted(conversation_id)
-            except Exception:
-                pass
+                return ExtractOutcome(
+                    "ok",
+                    saved=saved,
+                    forgotten=forgotten,
+                    repaired=repaired,
+                    processed_rowid=effective_rowid,
+                )
+
+            return ExtractOutcome("empty_ok", processed_rowid=effective_rowid)
 
     except Exception as e:
         logger.error("[Memory Extractor] Erro geral:", exc_info=e)
+        return ExtractOutcome("transient_error", type(e).__name__.lower())
+
+
+async def extract_user_memory_background(
+    user_id: str, conversation_id: str, model_id: str, provider_id: str
+):
+    """
+    Runs in the background after each assistant response to extract durable facts or
+    preferences about the user from the most recent messages.
+    Implements: fact_key UPSERT, action:forget (soft-delete), model waterfall, and token cap.
+    """
+    await run_memory_extraction_for_turn(user_id, conversation_id, model_id, provider_id)
 
 
 async def process_idle_memory_extractions(
@@ -1069,25 +1238,28 @@ async def process_idle_memory_extractions(
         conv_id = c.get("conversation_id")
         model_id = c.get("model_id") or ""
         provider_id = c.get("provider_id") or ""
+        max_rowid = c.get("max_message_rowid")
         if not user_id or not conv_id:
             continue
-        # Skip if we have no model/provider to fall back to — still try enhancer path
         try:
             logger.info(
                 "[Memory Idle Job] extract conv=%s… user=%s… idle since %s",
                 conv_id[:8], str(user_id)[:8], c.get("updated_at"),
             )
-            await extract_user_memory_background(
+            outcome = await run_memory_extraction_for_turn(
                 user_id,
                 conv_id,
                 model_id or "unknown",
                 provider_id or "unknown",
             )
-            processed += 1
+            if outcome.status in ("ok", "empty_ok", "disabled"):
+                processed += 1
         except Exception as e:
             logger.error("[Memory Idle Job] extract failed for %s:", conv_id, exc_info=e)
             try:
-                await mark_conversation_memory_extracted(conv_id)
+                await mark_conversation_memory_extracted(
+                    conv_id, up_to_rowid=int(max_rowid) if max_rowid is not None else None
+                )
             except Exception:
                 pass
     if processed:

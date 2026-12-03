@@ -806,14 +806,16 @@ export function ChatWindow() {
                     <span>{t('chat.checkTurnStatus', { defaultValue: 'Atualizar status' })}</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="route-status-btn"
-                  onClick={() => retryMessage(undefined, activePendingTurn.request.request_id)}
-                >
-                  <RefreshCw size={12} aria-hidden="true" />
-                  <span>{t('chat.retry', { defaultValue: 'Tentar novamente' })}</span>
-                </button>
+                {(!isInProgress || activePendingTurn.status === 'sending') && (
+                  <button
+                    type="button"
+                    className="route-status-btn"
+                    onClick={() => retryMessage(undefined, activePendingTurn.request.request_id)}
+                  >
+                    <RefreshCw size={12} aria-hidden="true" />
+                    <span>{t('chat.retry', { defaultValue: 'Tentar novamente' })}</span>
+                  </button>
+                )}
               </div>
             </div>
           )

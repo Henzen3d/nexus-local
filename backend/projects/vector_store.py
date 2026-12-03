@@ -133,45 +133,63 @@ async def search_file_chunks(
     request_context: Optional[Any] = None,
     query_blob: Optional[bytes] = None,
 ) -> list[dict]:
-    """Retrieve top-K file chunks for a project (hybrid dense + lexical)."""
-    if not is_embedder_ready() and not (await embed_text_async("x")):
-        return []
-
+    """Retrieve top-K file chunks for a project (hybrid dense + lexical, with lexical fallback)."""
     q_blob = query_blob
-    if not q_blob:
+    if not q_blob and (is_embedder_ready() or await embed_text_async("x")):
         if request_context and hasattr(request_context, "get_embedding"):
             q_blob = await request_context.get_embedding(query)
         else:
             q_blob = await embed_text_async(query)
 
-    if not q_blob:
-        return []
-    q_vec = blob_to_embedding(q_blob)
+    q_vec = blob_to_embedding(q_blob) if q_blob else None
     q_tokens = _tokenize(query)
 
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(
-            """
-            SELECT fc.id, fc.chunk_text, fc.chunk_index, fc.embedding,
-                   pf.filename, pf.id AS file_id
-            FROM file_chunks fc
-            JOIN project_files pf ON pf.id = fc.project_file_id
-            WHERE pf.project_id = ? AND pf.index_status = 'ready' AND fc.embedding IS NOT NULL
-            """,
-            (project_id,),
-        ) as cur:
-            rows = await cur.fetchall()
+        try:
+            async with db.execute(
+                """
+                SELECT fc.id, fc.chunk_text, fc.chunk_index, fc.embedding,
+                       fc.version_id, fc.locator,
+                       pf.filename, pf.id AS file_id, pf.version_number, pf.active_version_id
+                FROM file_chunks fc
+                JOIN project_files pf ON pf.id = fc.project_file_id
+                WHERE pf.project_id = ?
+                  AND pf.index_status = 'ready'
+                  AND (fc.version_id IS NULL OR pf.active_version_id IS NULL OR fc.version_id = pf.active_version_id)
+                """,
+                (project_id,),
+            ) as cur:
+                rows = await cur.fetchall()
+        except Exception:
+            async with db.execute(
+                """
+                SELECT fc.id, fc.chunk_text, fc.chunk_index, fc.embedding,
+                       pf.filename, pf.id AS file_id
+                FROM file_chunks fc
+                JOIN project_files pf ON pf.id = fc.project_file_id
+                WHERE pf.project_id = ? AND pf.index_status = 'ready'
+                """,
+                (project_id,),
+            ) as cur:
+                rows = await cur.fetchall()
 
     scored: list[dict] = []
     for r in rows:
         emb = r["embedding"]
-        if not emb:
-            continue
-        dense = cosine_similarity(q_vec, blob_to_embedding(emb))
         lexical = _lexical_score(q_tokens, r["chunk_text"] or "")
-        hybrid = _hybrid_score(dense, lexical)
-        if _passes_threshold(dense, lexical, hybrid, threshold):
+        if q_vec is not None and emb:
+            dense = cosine_similarity(q_vec, blob_to_embedding(emb))
+            hybrid = _hybrid_score(dense, lexical)
+            admitted = _passes_threshold(dense, lexical, hybrid, threshold)
+            source = "file"
+        else:
+            dense = 0.0
+            hybrid = lexical
+            admitted = lexical >= max(0.15, threshold * 0.5) if q_tokens else False
+            source = "file_lexical"
+
+        if admitted:
             scored.append(
                 {
                     "id": r["id"],
@@ -179,10 +197,13 @@ async def search_file_chunks(
                     "chunk_index": r["chunk_index"],
                     "filename": r["filename"],
                     "file_id": r["file_id"],
+                    "version_id": r["version_id"] if "version_id" in r.keys() else None,
+                    "version_number": r["version_number"] if "version_number" in r.keys() else 1,
+                    "locator": r["locator"] if "locator" in r.keys() else None,
                     "score": hybrid,
                     "score_dense": dense,
                     "score_lexical": lexical,
-                    "source": "file",
+                    "source": source,
                 }
             )
     scored.sort(key=lambda x: x["score"], reverse=True)
@@ -197,10 +218,11 @@ async def search_chat_chunks(
     threshold: float = DEFAULT_RETRIEVAL_THRESHOLD,
     request_context: Optional[Any] = None,
     query_blob: Optional[bytes] = None,
+    user_id: Optional[str] = None,
 ) -> list[dict]:
     """
     Retrieve top-K sibling chat chunks for a project (hybrid dense + lexical).
-    Always excludes the current conversation (sibling-chat differentiation).
+    Always validates current conversation ownership and project_id link in SQL.
     """
     q_blob = query_blob
     if not q_blob:
@@ -214,22 +236,31 @@ async def search_chat_chunks(
     q_vec = blob_to_embedding(q_blob)
     q_tokens = _tokenize(query)
 
+    where_clauses = [
+        "c.project_id = ?",
+        "cc.project_id = c.project_id",
+        "p.archived = 0",
+        "cc.embedding IS NOT NULL",
+    ]
+    params: list[Any] = [project_id]
+    if user_id is not None:
+        where_clauses.extend(["c.user_id = ?", "p.user_id = ?"])
+        params.extend([user_id, user_id])
+    if exclude_conversation_id:
+        where_clauses.append("cc.chat_session_id != ?")
+        params.append(exclude_conversation_id)
+
+    sql = f"""
+        SELECT cc.id, cc.chat_session_id, cc.chunk_text, cc.role, cc.embedding, cc.created_at,
+               cc.user_message_id, cc.assistant_message_id, c.title AS conversation_title
+        FROM chat_chunks cc
+        JOIN conversations c ON c.id = cc.chat_session_id
+        JOIN projects p ON p.id = c.project_id
+        WHERE {' AND '.join(where_clauses)}
+    """
+
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        if exclude_conversation_id:
-            sql = """
-                SELECT id, chat_session_id, chunk_text, role, embedding, created_at
-                FROM chat_chunks
-                WHERE project_id = ? AND chat_session_id != ? AND embedding IS NOT NULL
-            """
-            params = (project_id, exclude_conversation_id)
-        else:
-            sql = """
-                SELECT id, chat_session_id, chunk_text, role, embedding, created_at
-                FROM chat_chunks
-                WHERE project_id = ? AND embedding IS NOT NULL
-            """
-            params = (project_id,)
         async with db.execute(sql, params) as cur:
             rows = await cur.fetchall()
 
@@ -242,12 +273,18 @@ async def search_chat_chunks(
         lexical = _lexical_score(q_tokens, r["chunk_text"] or "")
         hybrid = _hybrid_score(dense, lexical)
         if _passes_threshold(dense, lexical, hybrid, threshold):
+            msg_id = r["user_message_id"] or r["assistant_message_id"]
             scored.append(
                 {
                     "id": r["id"],
                     "chunk_text": r["chunk_text"],
                     "role": r["role"],
                     "conversation_id": r["chat_session_id"],
+                    "conversation_title": r["conversation_title"] or "Conversa sem título",
+                    "message_id": msg_id,
+                    "user_message_id": r["user_message_id"],
+                    "assistant_message_id": r["assistant_message_id"],
+                    "author_role": "user" if r["user_message_id"] else r["role"],
                     "created_at": r["created_at"],
                     "score": hybrid,
                     "score_dense": dense,

@@ -40,6 +40,11 @@ from backend.orchestration.handle_attachments import (
 from pathlib import Path
 import os
 
+from backend.orchestration.background_jobs import (
+    enqueue_background_job,
+    wake_worker as wake_background_worker,
+)
+from backend.orchestration.turn_runner import TurnDeliveryAdapter, turn_runner
 from backend.orchestration.persist_turn import (
     ConversationAccessError,
     chat_request_message_id,
@@ -227,9 +232,30 @@ async def websocket_chat(ws: WebSocket):
                 turn_stop = parse_turn_id(req.get("turn_id"))
                 if req_stop:
                     _stop_requested_turns.add((user_id, req_stop))
-                    await save_chat_turn_partial(user_id, req_stop, None, status="stopped")
                 if turn_stop:
                     _stop_requested_turns.add((user_id, turn_stop))
+                await turn_runner.stop_turn(
+                    user_id,
+                    request_id=req_stop,
+                    turn_id=turn_stop,
+                )
+                continue
+            if msg_type == "reattach_turn":
+                req_reattach = parse_turn_id(req.get("request_id"))
+                turn_reattach = parse_turn_id(req.get("turn_id"))
+                if req_reattach:
+                    reattached = await turn_runner.reattach(
+                        user_id, req_reattach, ws, turn_id=turn_reattach
+                    )
+                    if not reattached:
+                        state = await get_chat_turn_state(db, user_id, req_reattach)
+                        if state and state.get("status") == "completed" and state.get("assistant_message_id"):
+                            await ws.send_json(build_stream_end_success(
+                                message_id=state["assistant_message_id"],
+                                conversation_id=state.get("conversation_id") or "",
+                                turn_id=turn_reattach,
+                                finish_reason="already_completed",
+                            ))
                 continue
 
             conversation_id = req.get("conversation_id")
@@ -274,7 +300,7 @@ async def websocket_chat(ws: WebSocket):
                 user_message = "(arquivo anexado)"
 
             try:
-                await _process_turn(
+                await _submit_supervised_turn(
                     ws, db, req, user, conversation_id, user_message, model_id,
                     provider_id, bypass_cache, attachment_ids, request_project_id,
                     project_context_debug, use_memory, fusion_mode, voice_mode,
@@ -331,6 +357,7 @@ async def websocket_chat(ws: WebSocket):
     finally:
         if user and "id" in user:
             unregister_socket(user["id"], ws)
+            turn_runner.detach_socket(user["id"], ws)
         if keepalive_task is not None:
             keepalive_task.cancel()
             try:
@@ -339,6 +366,104 @@ async def websocket_chat(ws: WebSocket):
                 pass
         if db is not None:
             await db.close()
+
+
+async def _submit_supervised_turn(
+    ws, db, req, user, conversation_id, user_message, model_id,
+    provider_id, bypass_cache, attachment_ids, request_project_id,
+    project_context_debug, use_memory, fusion_mode, voice_mode: bool = False,
+):
+    """Valida, persiste a solicitação aceita e executa o turno em tarefa supervisionada."""
+    user_id = user["id"]
+    turn_id = parse_turn_id(req.get("turn_id"))
+    request_id = parse_turn_id(req.get("request_id"))
+    effective_request_id = request_id or f"ephemeral-{turn_id or uuid.uuid4().hex}"
+
+    # 1. Reanexa imediatamente se já estiver em execução para o mesmo (user_id, request_id)
+    if await turn_runner.reattach(user_id, effective_request_id, ws, turn_id=turn_id):
+        return
+
+    # 2. Valida posse da conversa antes de aceitar a tarefa
+    if conversation_id:
+        await verify_conversation_owner(db, conversation_id, user_id)
+    else:
+        conversation_id = None
+
+    # 3. Deduplicação rápida quando request_id já concluiu anteriormente
+    if request_id:
+        user_det_id = chat_request_message_id(user_id, request_id, "user")
+        saved_conv = await find_saved_user_request(
+            db, user_det_id, user_id, conversation_id, user_message,
+        )
+        if saved_conv:
+            asst_det_id = chat_request_message_id(user_id, request_id, "assistant")
+            async with db.execute(
+                "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+                (asst_det_id, saved_conv),
+            ) as cur:
+                existing_answer = await cur.fetchone()
+            if existing_answer:
+                await upsert_chat_turn_state(
+                    db,
+                    user_id=user_id,
+                    request_id=request_id,
+                    conversation_id=saved_conv,
+                    project_id=request_project_id,
+                    user_message_id=user_det_id,
+                    assistant_message_id=existing_answer[0],
+                    status="completed",
+                )
+                await ws.send_json(build_stream_end_success(
+                    message_id=existing_answer[0],
+                    conversation_id=saved_conv,
+                    turn_id=turn_id,
+                    finish_reason="already_completed",
+                ))
+                return
+
+        await upsert_chat_turn_state(
+            db,
+            user_id=user_id,
+            request_id=request_id,
+            conversation_id=conversation_id,
+            project_id=request_project_id,
+            status="accepted",
+            model_id=model_id,
+            provider_id=provider_id,
+        )
+
+    turn_guard = proactive_service.TurnGuard()
+    request_key = (user_id, request_id) if request_id else None
+
+    async def _runner(delivery: TurnDeliveryAdapter, active_turn) -> None:
+        if request_key:
+            _active_chat_requests.add(request_key)
+        turn_db = await get_db()
+        try:
+            await _run_turn(
+                delivery, turn_db, req, user, conversation_id, user_message, model_id,
+                provider_id, bypass_cache, attachment_ids, request_project_id,
+                project_context_debug, use_memory, fusion_mode, voice_mode,
+                turn=turn_guard, active_turn=active_turn,
+            )
+        finally:
+            await turn_db.close()
+            if request_key:
+                _active_chat_requests.discard(request_key)
+                _stop_requested_turns.discard(request_key)
+            if turn_id:
+                _stop_requested_turns.discard((user_id, turn_id))
+
+    await turn_runner.submit_turn(
+        user_id=user_id,
+        request_id=effective_request_id,
+        turn_id=turn_id,
+        conversation_id=conversation_id,
+        project_id=request_project_id,
+        ws=ws,
+        turn_guard=turn_guard,
+        runner_coro_factory=_runner,
+    )
 
 
 async def _process_turn(
@@ -383,6 +508,7 @@ async def _run_turn(
     provider_id, bypass_cache, attachment_ids, request_project_id,
     project_context_debug, use_memory, fusion_mode, voice_mode: bool = False,
     *, turn: "proactive_service.TurnGuard | None" = None,
+    active_turn: Any | None = None,
 ):
     user_id = user["id"]
     turn_id = parse_turn_id(req.get("turn_id"))
@@ -415,7 +541,11 @@ async def _run_turn(
     new_conversation = {"new_id": saved_conversation_id or request_ids["conversation"]} if request_ids else {}
     user_message_options = {"message_id": request_ids["user"]} if request_ids else {}
 
-    turn_socket = TurnSocket(ws, turn_id, conversation_id) if turn_id else None
+    turn_socket = (
+        None
+        if isinstance(ws, TurnDeliveryAdapter)
+        else (TurnSocket(ws, turn_id, conversation_id) if turn_id else None)
+    )
     if turn_socket is not None:
         ws = turn_socket
 
@@ -541,6 +671,8 @@ async def _run_turn(
                             model_id=img_config.model_id or "cloudflare/flux-1-schnell",
                             provider_id=img_config.provider_id or "cloudflare",
                         )
+                    if active_turn is not None:
+                        active_turn.completed_committed = True
 
                     # Despacha stream_end imediatamente para destravar o composer
                     await ws.send_json(
@@ -579,6 +711,8 @@ async def _run_turn(
     )
     if turn_socket is not None:
         turn_socket.conversation_id = conversation_id
+    elif isinstance(ws, TurnDeliveryAdapter):
+        ws.conversation_id = conversation_id
     if created_payload:
         await ws.send_json(
             dump_ws_event(
@@ -888,6 +1022,17 @@ async def _run_turn(
     )
     req_ctx.record_phase("project_resolve", t_project_resolve)
 
+    recent_mem_parts: list[str] = []
+    for h_msg in (history or [])[-4:-1]:
+        c_val = h_msg.get("content") if isinstance(h_msg, dict) else None
+        if isinstance(c_val, str) and c_val.strip():
+            recent_mem_parts.append(c_val.strip()[:240])
+        elif isinstance(c_val, list):
+            txt = " ".join(str(p.get("text", "")) for p in c_val if isinstance(p, dict) and p.get("text")).strip()
+            if txt:
+                recent_mem_parts.append(txt[:240])
+    recent_mem_context = "\n".join(recent_mem_parts[-2:]) if recent_mem_parts else None
+
     t_memory_start = time.perf_counter()
     try:
         user_mem_text, context_fingerprint = await build_memory_context(
@@ -895,13 +1040,22 @@ async def _run_turn(
             request_context=req_ctx,
             may_use_external_fallback=True,
             active_project_id=canonical_project_id,
+            recent_context=recent_mem_context,
         )
     except TypeError:
-        user_mem_text, context_fingerprint = await build_memory_context(
-            user, conversation_id, user_message, use_memory, provider_id, model_id,
-            request_context=req_ctx,
-            may_use_external_fallback=True,
-        )
+        try:
+            user_mem_text, context_fingerprint = await build_memory_context(
+                user, conversation_id, user_message, use_memory, provider_id, model_id,
+                request_context=req_ctx,
+                may_use_external_fallback=True,
+                active_project_id=canonical_project_id,
+            )
+        except TypeError:
+            user_mem_text, context_fingerprint = await build_memory_context(
+                user, conversation_id, user_message, use_memory, provider_id, model_id,
+                request_context=req_ctx,
+                may_use_external_fallback=True,
+            )
     req_ctx.record_phase("memory_context", t_memory_start)
 
     t_project_start = time.perf_counter()
@@ -913,6 +1067,7 @@ async def _run_turn(
             request_context=req_ctx,
             now=turn_now,
             resolved_project_id=canonical_project_id,
+            user_message_id=user_msg_id,
         )
     except TypeError:
         active_project_id, system_instruction = await resolve_project_context(
@@ -928,7 +1083,18 @@ async def _run_turn(
     # B03/Q4: Namespace semantic cache by project, system prompt digest, attachments, and web search
     # para evitar que perguntas em projetos distintos, pós-edição ou troca de destino reaproveitem cache
     sys_digest = hashlib.sha256((system_instruction or "").encode("utf-8")).hexdigest()[:12]
-    context_parts = [context_fingerprint or "default", f"proj:{active_project_id or 'none'}", f"sys:{sys_digest}"]
+    proj_rev = ""
+    if active_project_id:
+        try:
+            async with db.execute(
+                "SELECT updated_at FROM projects WHERE id = ?", (active_project_id,)
+            ) as p_cur:
+                p_rev_row = await p_cur.fetchone()
+                if p_rev_row and p_rev_row[0]:
+                    proj_rev = f":prev:{p_rev_row[0]}"
+        except Exception:
+            pass
+    context_parts = [context_fingerprint or "default", f"proj:{active_project_id or 'none'}{proj_rev}", f"sys:{sys_digest}"]
     if attachment_ids:
         context_parts.append(f"att:{','.join(sorted(attachment_ids))}")
     if web_search_used:
@@ -1108,6 +1274,61 @@ async def _run_turn(
             fallback_requirements=fallback_requirements,
             assistant_message_id=request_ids.get("assistant"),
         )
+        if request_id and request_ids.get("assistant"):
+            async with db.execute(
+                "SELECT content FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+                (request_ids["assistant"], conversation_id),
+            ) as fcur:
+                frow = await fcur.fetchone()
+            if frow:
+                await upsert_chat_turn_state(
+                    db,
+                    user_id=user_id,
+                    request_id=request_id,
+                    conversation_id=conversation_id,
+                    project_id=active_project_id,
+                    user_message_id=user_msg_id,
+                    assistant_message_id=request_ids["assistant"],
+                    status="completed",
+                    partial_content=frow[0] or "",
+                    model_id=model_id,
+                    provider_id=provider_id,
+                    commit=False,
+                )
+                if active_project_id:
+                    await enqueue_background_job(
+                        db,
+                        job_type="project_turn_index",
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        project_id=active_project_id,
+                        user_message_id=user_msg_id,
+                        assistant_message_id=request_ids["assistant"],
+                        request_id=request_id,
+                        commit=False,
+                    )
+                if user and "id" in user and use_memory:
+                    from backend.memory import _read_profile_memory_state
+                    mem_on, mem_epoch = await _read_profile_memory_state(db, user_id)
+                    if mem_on:
+                        await enqueue_background_job(
+                            db,
+                            job_type="memory_extract",
+                            user_id=user_id,
+                            conversation_id=conversation_id,
+                            project_id=active_project_id,
+                            user_message_id=user_msg_id,
+                            assistant_message_id=request_ids["assistant"],
+                            request_id=request_id,
+                            model_id=model_id,
+                            provider_id=provider_id,
+                            memory_epoch=mem_epoch,
+                            commit=False,
+                        )
+                await db.commit()
+                if active_turn is not None:
+                    active_turn.completed_committed = True
+                wake_background_worker()
         return
 
     # ── Resolve: cache or LLM com failover & parâmetros adaptativos ──
@@ -1145,6 +1366,7 @@ async def _run_turn(
             was_stopped = (
                 (user_id, request_id) in _stop_requested_turns
                 or (turn_id and (user_id, turn_id) in _stop_requested_turns)
+                or (active_turn is not None and active_turn.stop_requested)
             )
             await save_chat_turn_partial(
                 user_id,
@@ -1158,6 +1380,7 @@ async def _run_turn(
             was_stopped = (
                 (user_id, request_id) in _stop_requested_turns
                 or (turn_id and (user_id, turn_id) in _stop_requested_turns)
+                or (active_turn is not None and active_turn.stop_requested)
             )
             fail_status = "stopped" if was_stopped else req_ctx.get_memo("turn_disconnect_status", "failed")
             await upsert_chat_turn_state(
@@ -1242,16 +1465,34 @@ async def _run_turn(
         )
         return
 
+    if active_turn is not None and active_turn.stop_requested:
+        raise asyncio.CancelledError()
+
     memory_used_list = list(req_ctx.get_memo("memory_used") or [])
     memory_none_relevant = bool(req_ctx.get_memo("memory_none_relevant", False))
+    project_sources_list = list(req_ctx.get_memo("project_sources") or [])
     t_save_asst = time.perf_counter()
+
+    # Se a conversa foi removida durante a geração, descarta entrega e evita recriação.
+    async with db.execute(
+        "SELECT project_id FROM conversations WHERE id = ? AND user_id = ?",
+        (conversation_id, user_id),
+    ) as conv_chk:
+        conv_row = await conv_chk.fetchone()
+    if conv_row is None:
+        logger.info("[chat] conversa %s removida durante geração; descartando resposta.", conversation_id)
+        return
+    current_project_id = conv_row[0] or None
+
     assistant_msg_id = await save_assistant_message(
         db, conversation_id, full_response, model_id, provider_id,
         relay_used, relay_model_id,
         **({"message_id": request_ids["assistant"]} if request_ids else {}),
         memory_used_json=json.dumps(memory_used_list, ensure_ascii=False) if memory_used_list else None,
+        project_sources_json=json.dumps(project_sources_list, ensure_ascii=False) if project_sources_list else None,
         relay_status=relay_status,
         turn_status="completed",
+        commit=False,
     )
     if request_id:
         await upsert_chat_turn_state(
@@ -1259,14 +1500,54 @@ async def _run_turn(
             user_id=user_id,
             request_id=request_id,
             conversation_id=conversation_id,
-            project_id=active_project_id,
+            project_id=current_project_id,
             user_message_id=user_msg_id,
             assistant_message_id=assistant_msg_id,
             status="completed",
             partial_content=full_response,
             model_id=model_id,
             provider_id=provider_id,
+            commit=False,
         )
+    if current_project_id:
+        await enqueue_background_job(
+            db,
+            job_type="project_turn_index",
+            user_id=user_id,
+            conversation_id=conversation_id,
+            project_id=current_project_id,
+            user_message_id=user_msg_id,
+            assistant_message_id=assistant_msg_id,
+            request_id=request_id,
+            commit=False,
+        )
+    if user and "id" in user and use_memory:
+        from backend.memory import _read_profile_memory_state
+        mem_on, mem_epoch = await _read_profile_memory_state(db, user["id"])
+        if mem_on:
+            await enqueue_background_job(
+                db,
+                job_type="memory_extract",
+                user_id=user["id"],
+                conversation_id=conversation_id,
+                project_id=current_project_id,
+                user_message_id=user_msg_id,
+                assistant_message_id=assistant_msg_id,
+                request_id=request_id,
+                model_id=model_id,
+                provider_id=provider_id,
+                memory_epoch=mem_epoch,
+                commit=False,
+            )
+
+    if active_turn is not None and active_turn.stop_requested:
+        await db.rollback()
+        raise asyncio.CancelledError()
+
+    await db.commit()
+    if active_turn is not None:
+        active_turn.completed_committed = True
+    wake_background_worker()
     req_ctx.record_phase("db_save_assistant_msg", t_save_asst)
 
     if ui_envelope:
@@ -1278,11 +1559,6 @@ async def _run_turn(
         if correction_model is not None:
             intelligent_ui_telemetry.correction_result(
                 correction_model, bool(ui_envelope) and not ui_diagnostics['errors'])
-
-    # ── Index Q+A for RAG ───────────────────────────────────────────
-    await run_post_turn_indexing(
-        conversation_id, active_project_id, user_message, full_response
-    )
 
     # ── Save web search metadata ────────────────────────────────────
     await save_web_search_metadata(
@@ -1329,6 +1605,7 @@ async def _run_turn(
         "relay_status": relay_status,
         "memory_used": memory_used_list or None,
         "memory_none_relevant": memory_none_relevant,
+        "project_sources": project_sources_list or None,
         "turn_status": "completed",
         "web_search_used": bool(web_search_used),
         "web_search_query": web_search_query,
@@ -1363,13 +1640,8 @@ async def _run_turn(
         )
     )
 
-    # ── Background memory extraction ────────────────────────────────
-    if user and "id" in user and use_memory:
-        asyncio.create_task(
-            extract_user_memory_background(
-                user["id"], conversation_id, model_id, provider_id
-            )
-        )
+    # ── Extração pessoal agendada via fila durável (background_jobs) ──
+    # Enfileirada na mesma transação da resposta final acima.
 
     # ── Assistente proativo (F2.6.1): só agenda; nunca bloqueia o turno ──
     if turn is not None:

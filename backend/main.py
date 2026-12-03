@@ -594,6 +594,24 @@ async def startup():
         logger.warning("[SQLite Boot] Não foi possível rodar integrity_check: %s", _ie)
     await recover_interrupted_dreams()
     await recover_interrupted_proactive()
+    try:
+        from backend.database import recover_interrupted_chat_turns
+        turn_rec = await recover_interrupted_chat_turns()
+        if turn_rec.get("completed") or turn_rec.get("incomplete"):
+            logger.info(
+                "[Chat Startup Recovery] completed=%d incomplete=%d",
+                turn_rec.get("completed", 0),
+                turn_rec.get("incomplete", 0),
+            )
+    except Exception as _te:
+        logger.warning("[Chat Startup Recovery] erro ao recuperar turnos: %s", _te)
+    try:
+        from backend.projects.indexer import recover_interrupted_project_jobs
+        resumed_proj_jobs = await recover_interrupted_project_jobs()
+        if resumed_proj_jobs:
+            logger.info("[Projects Startup Recovery] %d job(s) de indexação retomado(s)", resumed_proj_jobs)
+    except Exception as _pe:
+        logger.warning("[Projects Startup Recovery] erro ao retomar jobs: %s", _pe)
 
     # Auto-registra todos os provedores embutidos das 10 famílias de ferramentas
     try:
@@ -643,6 +661,16 @@ async def startup():
     except Exception as e:
         logger.warning("[ImageGen Worker] Falha ao iniciar worker de imagem", exc_info=e)
 
+    # Iniciar consumidor durável de pós-processamento Always-On (P0.1/P0.2)
+    try:
+        from backend.orchestration.background_jobs import set_active_chat_probe, start_background_worker
+        from backend.orchestration.turn_runner import turn_runner
+        set_active_chat_probe(turn_runner.has_active_turns)
+        await start_background_worker()
+        logger.info("[AlwaysOn Worker] Consumidor de background jobs iniciado")
+    except Exception as e:
+        logger.warning("[AlwaysOn Worker] Falha ao iniciar consumidor de background jobs", exc_info=e)
+
     # Iniciar background flush do HealthRegistry (B2/B3)
     try:
         from backend.ranking.health_registry import health_registry
@@ -657,6 +685,16 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
+    try:
+        from backend.orchestration.turn_runner import turn_runner
+        await turn_runner.shutdown()
+    except Exception as e:
+        logger.warning("[TurnRunner] Falha ao encerrar turnos no shutdown", exc_info=e)
+    try:
+        from backend.orchestration.background_jobs import stop_background_worker
+        await stop_background_worker()
+    except Exception as e:
+        logger.warning("[AlwaysOn Worker] Falha ao parar consumidor no shutdown", exc_info=e)
     try:
         from backend.image_gen.worker import stop_image_worker
         await stop_image_worker()

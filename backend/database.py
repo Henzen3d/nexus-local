@@ -2121,6 +2121,12 @@ async def init_db():
         # ── Auditoria UX/Confiabilidade: escopo de memória, turn_state, cache e rastreio ──
         await _migrate_reliability_schema(db)
 
+        # ── Projetos v2: versionamento de extração, jobs, proveniência e diagnósticos ──
+        await _migrate_projects_v2_schema(db)
+
+        # ── Always-on: fila durável de pós-processamento, cursores e recuperação ──
+        await _migrate_always_on_schema(db)
+
         await claim_global_provider_keys(db)
         await seed_reasoning_controls(db)
 
@@ -2862,6 +2868,313 @@ async def _migrate_reliability_schema(db: aiosqlite.Connection) -> None:
         logger.error("[database migration] erro ao fazer backfill de escopo de memória: %s", e)
 
 
+async def _migrate_projects_v2_schema(db: aiosqlite.Connection) -> None:
+    """Migrações incrementais do módulo de Projetos (versionamento, proveniência, jobs, diagnóstico)."""
+    # 1. Coluna project_sources_json em messages
+    try:
+        await db.execute("SELECT project_sources_json FROM messages LIMIT 1")
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        try:
+            await db.execute("ALTER TABLE messages ADD COLUMN project_sources_json TEXT")
+            await db.commit()
+        except Exception as e:
+            logger.error("[database migration] erro ao adicionar project_sources_json em messages: %s", e)
+
+    # 2. Colunas incrementais em project_files
+    for col_name, col_def in [
+        ("active_version_id", "TEXT"),
+        ("extractor_version", "TEXT"),
+        ("extraction_status", "TEXT DEFAULT 'complete'"),
+        ("extraction_coverage_json", "TEXT"),
+        ("search_capability", "TEXT DEFAULT 'semantic_and_lexical'"),
+        ("version_number", "INTEGER DEFAULT 1"),
+    ]:
+        try:
+            await db.execute(f"SELECT {col_name} FROM project_files LIMIT 1")
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            try:
+                await db.execute(f"ALTER TABLE project_files ADD COLUMN {col_name} {col_def}")
+                await db.commit()
+            except Exception as e:
+                logger.error("[database migration] erro ao adicionar %s em project_files: %s", col_name, e)
+
+    # 3. Tabela project_file_versions (revisões imutáveis e troca atômica)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_file_versions (
+                id                 TEXT PRIMARY KEY,
+                project_file_id    TEXT NOT NULL REFERENCES project_files(id) ON DELETE CASCADE,
+                version_number     INTEGER NOT NULL DEFAULT 1,
+                file_hash          TEXT,
+                size_bytes         INTEGER DEFAULT 0,
+                raw_path           TEXT,
+                extractor_version  TEXT,
+                extracted_text     TEXT,
+                coverage_json      TEXT,
+                status             TEXT NOT NULL DEFAULT 'pending',
+                error_message      TEXT,
+                created_at         TEXT DEFAULT (datetime('now')),
+                activated_at       TEXT
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_file_versions_file ON project_file_versions(project_file_id, version_number DESC)"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar project_file_versions: %s", e)
+
+    # 4. Tabela file_units (unidades estruturadas com localizador: página, tabela, linhas, seção)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS file_units (
+                id               TEXT PRIMARY KEY,
+                project_file_id  TEXT NOT NULL REFERENCES project_files(id) ON DELETE CASCADE,
+                version_id       TEXT,
+                unit_index       INTEGER NOT NULL,
+                locator          TEXT,
+                unit_type        TEXT DEFAULT 'text',
+                content          TEXT NOT NULL,
+                token_count      INTEGER DEFAULT 0
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_file_units_file_ver ON file_units(project_file_id, version_id, unit_index)"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar file_units: %s", e)
+
+    # 5. Colunas incrementais em file_chunks
+    for col_name, col_def in [
+        ("version_id", "TEXT"),
+        ("unit_id", "TEXT"),
+        ("locator", "TEXT"),
+    ]:
+        try:
+            await db.execute(f"SELECT {col_name} FROM file_chunks LIMIT 1")
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            try:
+                await db.execute(f"ALTER TABLE file_chunks ADD COLUMN {col_name} {col_def}")
+                await db.commit()
+            except Exception as e:
+                logger.error("[database migration] erro ao adicionar %s em file_chunks: %s", col_name, e)
+
+    try:
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_file_chunks_version ON file_chunks(project_file_id, version_id)"
+        )
+        await db.commit()
+    except Exception:
+        pass
+
+    # 6. Tabela project_index_jobs (fila persistida com retomada pós-reinício)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_index_jobs (
+                id               TEXT PRIMARY KEY,
+                project_id       TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                project_file_id  TEXT NOT NULL REFERENCES project_files(id) ON DELETE CASCADE,
+                version_id       TEXT,
+                job_type         TEXT NOT NULL DEFAULT 'file_index',
+                status           TEXT NOT NULL DEFAULT 'pending',
+                progress         INTEGER DEFAULT 0,
+                total_items      INTEGER DEFAULT 0,
+                attempt_count    INTEGER DEFAULT 0,
+                last_error       TEXT,
+                created_at       TEXT DEFAULT (datetime('now')),
+                updated_at       TEXT DEFAULT (datetime('now'))
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_index_jobs_status ON project_index_jobs(status, updated_at)"
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_index_jobs_file ON project_index_jobs(project_file_id, version_id)"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar project_index_jobs: %s", e)
+
+    # 7. Colunas incrementais em chat_chunks para idempotência e proveniência
+    for col_name, col_def in [
+        ("user_message_id", "TEXT"),
+        ("assistant_message_id", "TEXT"),
+        ("turn_index", "INTEGER"),
+        ("segment_index", "INTEGER DEFAULT 0"),
+        ("content_hash", "TEXT"),
+    ]:
+        try:
+            await db.execute(f"SELECT {col_name} FROM chat_chunks LIMIT 1")
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            try:
+                await db.execute(f"ALTER TABLE chat_chunks ADD COLUMN {col_name} {col_def}")
+                await db.commit()
+            except Exception as e:
+                logger.error("[database migration] erro ao adicionar %s em chat_chunks: %s", col_name, e)
+
+    try:
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_chunks_msg_seg ON chat_chunks(chat_session_id, user_message_id, segment_index)"
+        )
+        await db.commit()
+    except Exception:
+        pass
+
+    # 8. Colunas incrementais em project_memory (separação manual vs automática e proveniência)
+    for col_name, col_def in [
+        ("manual_notes", "TEXT DEFAULT ''"),
+        ("auto_summary_text", "TEXT DEFAULT ''"),
+        ("source_message_ids", "TEXT DEFAULT '[]'"),
+        ("invalidated_at", "TEXT"),
+    ]:
+        try:
+            await db.execute(f"SELECT {col_name} FROM project_memory LIMIT 1")
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            try:
+                await db.execute(f"ALTER TABLE project_memory ADD COLUMN {col_name} {col_def}")
+                await db.commit()
+            except Exception as e:
+                logger.error("[database migration] erro ao adicionar %s em project_memory: %s", col_name, e)
+
+    # 9. Tabela project_retrieval_telemetry (apenas contagens, latências e motivos de corte)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_retrieval_telemetry (
+                id                    TEXT PRIMARY KEY,
+                project_id            TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                conversation_id       TEXT,
+                search_mode           TEXT,
+                candidates_found      INTEGER DEFAULT 0,
+                selected_count        INTEGER DEFAULT 0,
+                sent_count            INTEGER DEFAULT 0,
+                file_candidates_found INTEGER DEFAULT 0,
+                file_sent_count       INTEGER DEFAULT 0,
+                trim_reasons_json     TEXT DEFAULT '[]',
+                latency_ms            REAL DEFAULT 0,
+                created_at            TEXT DEFAULT (datetime('now'))
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_project_ret_tel_proj ON project_retrieval_telemetry(project_id, created_at DESC)"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar project_retrieval_telemetry: %s", e)
+
+
+async def _migrate_always_on_schema(db: aiosqlite.Connection) -> None:
+    """Migrações incrementais do harness Always-On (fila durável, cursores e épocas de memória)."""
+    # 1. Tabela background_jobs (apenas referências, estado, tentativas e lease — sem prompts/texto)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS background_jobs (
+                id                    TEXT PRIMARY KEY,
+                job_type              TEXT NOT NULL,
+                user_id               TEXT NOT NULL,
+                conversation_id       TEXT,
+                project_id            TEXT,
+                user_message_id       TEXT,
+                assistant_message_id  TEXT,
+                request_id            TEXT,
+                model_id              TEXT,
+                provider_id           TEXT,
+                dedup_key             TEXT,
+                status                TEXT NOT NULL DEFAULT 'pending',
+                attempts              INTEGER NOT NULL DEFAULT 0,
+                max_attempts          INTEGER NOT NULL DEFAULT 5,
+                lease_owner           TEXT,
+                lease_expires_at      TEXT,
+                next_eligible_at      TEXT DEFAULT (datetime('now')),
+                last_error_code       TEXT,
+                memory_epoch          INTEGER DEFAULT 0,
+                created_at            TEXT DEFAULT (datetime('now')),
+                updated_at            TEXT DEFAULT (datetime('now')),
+                completed_at          TEXT,
+                invalidated_at        TEXT
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bg_jobs_claim ON background_jobs(status, next_eligible_at, created_at)"
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bg_jobs_conv ON background_jobs(conversation_id, status)"
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bg_jobs_proj ON background_jobs(project_id, status)"
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bg_jobs_user ON background_jobs(user_id, job_type, status)"
+        )
+        await db.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS idx_bg_jobs_active_dedup
+               ON background_jobs(dedup_key)
+               WHERE status IN ('pending', 'running') AND invalidated_at IS NULL AND dedup_key IS NOT NULL"""
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar background_jobs: %s", e)
+
+    # 2. Cursor monotônico de extração em conversations
+    try:
+        await db.execute("SELECT memory_extracted_up_to_rowid FROM conversations LIMIT 1")
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        try:
+            await db.execute("ALTER TABLE conversations ADD COLUMN memory_extracted_up_to_rowid INTEGER DEFAULT 0")
+            await db.commit()
+        except Exception as e:
+            logger.error("[database migration] erro ao adicionar memory_extracted_up_to_rowid em conversations: %s", e)
+
+    # 3. Época de memória em user_profiles para invalidar extrações em voo após limpeza/desativação
+    try:
+        await db.execute("SELECT memory_epoch FROM user_profiles LIMIT 1")
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        try:
+            await db.execute("ALTER TABLE user_profiles ADD COLUMN memory_epoch INTEGER DEFAULT 0")
+            await db.commit()
+        except Exception as e:
+            logger.error("[database migration] erro ao adicionar memory_epoch em user_profiles: %s", e)
+
+    # 4. Registro compacto de progresso por tarefa/conversa em Projetos (P1)
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS project_task_progress (
+                id                   TEXT PRIMARY KEY,
+                user_id              TEXT NOT NULL,
+                project_id           TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                conversation_id      TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                task_title           TEXT DEFAULT '',
+                goal                 TEXT DEFAULT '',
+                last_confirmed_step  TEXT DEFAULT '',
+                relevant_decision    TEXT DEFAULT '',
+                pending_item         TEXT DEFAULT '',
+                source_message_ids   TEXT DEFAULT '[]',
+                source_hash          TEXT DEFAULT '',
+                invalidated_at       TEXT,
+                updated_at           TEXT DEFAULT (datetime('now')),
+                UNIQUE(project_id, conversation_id)
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_proj_task_prog_proj ON project_task_progress(project_id, user_id, updated_at DESC)"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar project_task_progress: %s", e)
+
+
 async def seed_reasoning_controls(db: aiosqlite.Connection) -> int:
     """Classifica modelos unset e recalcula linhas family quando a taxonomia mudou.
 
@@ -3295,6 +3608,26 @@ async def set_memory_fact_pinned(user_id: str, fact_id: str, pinned: bool) -> bo
     return True
 
 
+_CONTINUATION_ELLIPTICAL_RE = re.compile(
+    r"(?:^|\b)(?:continu(?:e|a|ar)|prossig(?:a|uir)|retom(?:e|ar)|e\s+a[ií]|"
+    r"e\s+(?:agora|sobre\s+aquilo|o\s+que\s+falta|qual\s+era)|como\s+ficou|"
+    r"de\s+onde\s+paramos|pr[oó]ximo\s+passo|next\s+step|what\s+next|keep\s+going)(?:\b|$)",
+    re.IGNORECASE,
+)
+
+
+def is_continuation_or_elliptical_query(query_text: str) -> bool:
+    clean = (query_text or "").strip()
+    if not clean:
+        return False
+    if _CONTINUATION_ELLIPTICAL_RE.search(clean):
+        return True
+    toks = _normalize_search_tokens(clean)
+    return len(clean) <= 28 and len(toks) <= 2 and any(
+        w in clean.lower() for w in ("aquilo", "isso", "disso", "mesmo", "pendente", "pendência", "pendencia")
+    )
+
+
 async def get_relevant_memory(
     user_id: str,
     query_text: str,
@@ -3303,6 +3636,8 @@ async def get_relevant_memory(
     *,
     project_id: Optional[str] = None,
     include_global: bool = True,
+    recent_context: Optional[str] = None,
+    intent_budget: Optional[int] = None,
 ) -> list[dict]:
     """
     Busca Híbrida Avançada (FTS5 BM25 + Vetorial FastEmbed + Recency Decay) com
@@ -3425,11 +3760,16 @@ async def get_relevant_memory(
                 query_blob = None
 
     now = datetime.utcnow()
-    q_tokens = _normalize_search_tokens(clean_q)
+    clean_q_eff = clean_q
+    is_elliptical = is_continuation_or_elliptical_query(clean_q)
+    if is_elliptical and recent_context and recent_context.strip():
+        clean_q_eff = f"{clean_q} {recent_context.strip()}"
+    q_tokens = _normalize_search_tokens(clean_q_eff)
 
     if unpinned:
         qvec = _blob_to_embedding(query_blob) if (query_blob is not None and _blob_to_embedding) else None
         scored = []
+        recent_candidates = []
         for r in unpinned:
             # Similaridade vetorial
             sim = 0.0
@@ -3451,7 +3791,7 @@ async def get_relevant_memory(
                 if overlap:
                     bm_score = min(1.0, len(overlap) / max(1.0, min(len(q_tokens), 4)))
 
-            # Recency decay (desempate suave — nunca admite distratores irrelevantes quando há query)
+            # Recency decay (desempate suave — nunca admite distratores irrelevantes quando há query não-elíptica)
             updated = r.get("updated_at") or ""
             if updated:
                 try:
@@ -3463,28 +3803,45 @@ async def get_relevant_memory(
             else:
                 recency = 0.5
 
+            if is_elliptical:
+                # Para perguntas elípticas/"continue", mantém candidatos recentes priorizando trabalho/projeto/preferências
+                cat = (r.get("category") or "").lower()
+                cat_boost = 0.25 if cat in ("project", "tech", "professional", "preference") else 0.0
+                recent_candidates.append((recency + cat_boost, int(rowid_val or 0), r))
+
             if clean_q:
                 if qvec is not None:
-                    # Com vetores: exige match lexical OU similaridade vetorial significativa
                     if bm_score <= 0.0 and sim < 0.42:
                         continue
                     score = 0.50 * sim + 0.35 * bm_score + 0.15 * recency
                 else:
-                    # Sem vetores: exige correspondência lexical real (exclui distratores recentes)
                     if bm_score <= 0.0:
                         continue
                     score = 0.70 * bm_score + 0.30 * recency
             else:
                 score = recency
 
-            scored.append((score, r))
+            scored.append((score, int(rowid_val or 0), r))
 
-        scored.sort(key=lambda x: x[0], reverse=True)
-        ranked = [r for _, r in scored]
+        scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        ranked = [r for _, _rid, r in scored]
+        if is_elliptical and recent_candidates:
+            recent_candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            fill_cap = min(4, max(1, intent_budget or 4))
+            seen_ranked = {r.get("id") for r in ranked}
+            for _, _rid, rc in recent_candidates:
+                if len(ranked) >= fill_cap:
+                    break
+                rc_id = rc.get("id")
+                if rc_id not in seen_ranked:
+                    seen_ranked.add(rc_id)
+                    ranked.append(rc)
     else:
         ranked = []
 
-    # Merge: todos os pinned do escopo + unpinned relevantes até o limit
+    effective_limit = min(limit, max(len(pinned), int(intent_budget))) if intent_budget else limit
+
+    # Merge: todos os pinned do escopo + unpinned relevantes até o effective_limit
     seen = set()
     result = []
     for r in pinned + ranked:
@@ -3496,7 +3853,7 @@ async def get_relevant_memory(
         r_copy.pop("embedding", None)
         r_copy.pop("rowid", None)
         result.append(r_copy)
-        if len(result) >= limit:
+        if len(result) >= effective_limit:
             break
 
     return result
@@ -3583,7 +3940,8 @@ async def clear_all_memory_summaries(user_id: str) -> int:
 async def clear_all_memory(user_id: str) -> None:
     """
     Esquecer tudo (LGPD): soft-delete/archive de todos os fatos,
-    apaga snapshots de memória, resumos rolling e marca dream_logs como 'purged_by_user'.
+    apaga snapshots de memória, resumos rolling, marca dream_logs como 'purged_by_user'
+    e invalida jobs de extração pendentes/em voo.
     """
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -3602,6 +3960,29 @@ async def clear_all_memory(user_id: str) -> None:
             "UPDATE dream_logs SET status = 'purged_by_user' WHERE user_id = ?",
             (user_id,),
         )
+        try:
+            await db.execute(
+                """INSERT INTO user_profiles (user_id, memory_epoch, updated_at)
+                   VALUES (?, 1, datetime('now'))
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     memory_epoch = COALESCE(user_profiles.memory_epoch, 0) + 1,
+                     updated_at = datetime('now')""",
+                (user_id,),
+            )
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            pass
+        try:
+            await db.execute(
+                """UPDATE background_jobs
+                   SET status = 'cancelled',
+                       invalidated_at = datetime('now'),
+                       last_error_code = 'memory_cleared',
+                       updated_at = datetime('now')
+                   WHERE user_id = ? AND job_type = 'memory_extract' AND status IN ('pending', 'running')""",
+                (user_id,),
+            )
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            pass
         await db.commit()
     try:
         from backend.cache.manager import cache_manager
@@ -4571,13 +4952,23 @@ async def get_user_profile(user_id: str) -> dict:
     """Returns server-side profile or empty defaults."""
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        async with db.execute(
-            """SELECT user_id, display_name, full_name, occupation,
-                      custom_instructions, memory_enabled, updated_at
-               FROM user_profiles WHERE user_id = ?""",
-            (user_id,),
-        ) as cur:
-            row = await cur.fetchone()
+        try:
+            async with db.execute(
+                """SELECT user_id, display_name, full_name, occupation,
+                          custom_instructions, memory_enabled,
+                          COALESCE(memory_epoch, 0) AS memory_epoch, updated_at
+                   FROM user_profiles WHERE user_id = ?""",
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            async with db.execute(
+                """SELECT user_id, display_name, full_name, occupation,
+                          custom_instructions, memory_enabled, updated_at
+                   FROM user_profiles WHERE user_id = ?""",
+                (user_id,),
+            ) as cur:
+                row = await cur.fetchone()
         if not row:
             return {
                 "user_id": user_id,
@@ -4586,9 +4977,12 @@ async def get_user_profile(user_id: str) -> dict:
                 "occupation": "",
                 "custom_instructions": "",
                 "memory_enabled": 1,
+                "memory_epoch": 0,
                 "updated_at": None,
             }
-        return dict(row)
+        data = dict(row)
+        data.setdefault("memory_epoch", 0)
+        return data
 
 
 async def get_memory_summary(user_id: str, scope: str = "global", scope_ref: str = "") -> dict | None:
@@ -4802,13 +5196,52 @@ async def set_conversation_project_tag(conversation_id: str, project_tag: str | 
         await db.commit()
 
 
-async def mark_conversation_memory_extracted(conversation_id: str) -> None:
-    """Stamp conversation after a successful (or attempted) memory extraction pass."""
+async def mark_conversation_memory_extracted(
+    conversation_id: str,
+    *,
+    up_to_rowid: int | None = None,
+    extracted_at: str | None = None,
+) -> None:
+    """Atualiza cursor de extração da conversa de forma monotônica pela origem processada."""
     async with aiosqlite.connect(DB_PATH) as db:
-        await db.execute(
-            "UPDATE conversations SET memory_extracted_at = datetime('now') WHERE id = ?",
-            (conversation_id,),
-        )
+        stamp = extracted_at
+        if up_to_rowid is not None:
+            try:
+                await db.execute(
+                    """UPDATE conversations
+                       SET memory_extracted_up_to_rowid = MAX(COALESCE(memory_extracted_up_to_rowid, 0), ?),
+                           memory_extracted_at = CASE
+                               WHEN ? IS NOT NULL AND (memory_extracted_at IS NULL OR datetime(?) >= datetime(memory_extracted_at))
+                                   THEN ?
+                               WHEN memory_extracted_at IS NULL
+                                   THEN datetime('now')
+                               WHEN ? >= COALESCE(memory_extracted_up_to_rowid, 0)
+                                   THEN datetime('now')
+                               ELSE memory_extracted_at
+                           END
+                       WHERE id = ?""",
+                    (int(up_to_rowid), stamp, stamp, stamp, int(up_to_rowid), conversation_id),
+                )
+                await db.commit()
+                return
+            except (sqlite3.OperationalError, aiosqlite.OperationalError):
+                pass
+        if stamp is not None:
+            await db.execute(
+                """UPDATE conversations
+                   SET memory_extracted_at = CASE
+                       WHEN memory_extracted_at IS NULL OR datetime(?) >= datetime(memory_extracted_at)
+                           THEN ?
+                       ELSE memory_extracted_at
+                   END
+                   WHERE id = ?""",
+                (stamp, stamp, conversation_id),
+            )
+        else:
+            await db.execute(
+                "UPDATE conversations SET memory_extracted_at = datetime('now') WHERE id = ?",
+                (conversation_id,),
+            )
         await db.commit()
 
 
@@ -4827,46 +5260,95 @@ async def list_idle_conversations_for_memory(
 ) -> list[dict]:
     """
     Conversations that:
+      - belong to a user with memory_enabled != 0
       - have enough messages
       - have been idle for `idle_minutes` (no new activity)
       - are not older than `max_age_days`
       - have never been extracted OR have new activity since last extraction
+      - do not already have a pending/running background memory_extract job
     """
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
-        # SQLite datetime('now') is UTC when using datetime('now')
-        async with db.execute(
-            f"""
-            SELECT c.id AS conversation_id,
-                   c.user_id AS user_id,
-                   c.model_id AS model_id,
-                   c.provider_id AS provider_id,
-                   c.updated_at AS updated_at,
-                   c.memory_extracted_at AS memory_extracted_at,
-                   COUNT(m.id) AS message_count
-            FROM conversations c
-            INNER JOIN messages m ON m.conversation_id = c.id
-            WHERE c.user_id IS NOT NULL
-              AND datetime(c.updated_at) <= datetime('now', ?)
-              AND datetime(c.updated_at) >= datetime('now', ?)
-              AND (
-                    c.memory_extracted_at IS NULL
-                 OR datetime(c.memory_extracted_at) < datetime(c.updated_at)
-              )
-            GROUP BY c.id
-            HAVING COUNT(m.id) >= ?
-            ORDER BY c.updated_at DESC
-            LIMIT ?
-            """,
-            (
-                f"-{int(idle_minutes)} minutes",
-                f"-{int(max_age_days)} days",
-                int(min_messages),
-                int(limit),
-            ),
-        ) as cur:
-            rows = await cur.fetchall()
-            return [dict(r) for r in rows]
+        try:
+            async with db.execute(
+                """
+                SELECT c.id AS conversation_id,
+                       c.user_id AS user_id,
+                       c.model_id AS model_id,
+                       c.provider_id AS provider_id,
+                       c.updated_at AS updated_at,
+                       c.memory_extracted_at AS memory_extracted_at,
+                       COUNT(m.id) AS message_count,
+                       MAX(m.rowid) AS max_message_rowid
+                FROM conversations c
+                INNER JOIN messages m ON m.conversation_id = c.id
+                LEFT JOIN user_profiles up ON up.user_id = c.user_id
+                WHERE c.user_id IS NOT NULL
+                  AND COALESCE(up.memory_enabled, 1) = 1
+                  AND COALESCE(m.kind, 'normal') <> 'proactive'
+                  AND datetime(c.updated_at) <= datetime('now', ?)
+                  AND datetime(c.updated_at) >= datetime('now', ?)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM background_jobs bj
+                      WHERE bj.conversation_id = c.id
+                        AND bj.job_type = 'memory_extract'
+                        AND bj.status IN ('pending', 'running')
+                        AND bj.invalidated_at IS NULL
+                  )
+                GROUP BY c.id
+                HAVING COUNT(m.id) >= ?
+                   AND (
+                        c.memory_extracted_at IS NULL
+                     OR datetime(c.memory_extracted_at) < datetime(c.updated_at)
+                     OR MAX(m.rowid) > COALESCE(c.memory_extracted_up_to_rowid, 0)
+                   )
+                ORDER BY c.updated_at DESC
+                LIMIT ?
+                """,
+                (
+                    f"-{int(idle_minutes)} minutes",
+                    f"-{int(max_age_days)} days",
+                    int(min_messages),
+                    int(limit),
+                ),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+        except (sqlite3.OperationalError, aiosqlite.OperationalError):
+            async with db.execute(
+                """
+                SELECT c.id AS conversation_id,
+                       c.user_id AS user_id,
+                       c.model_id AS model_id,
+                       c.provider_id AS provider_id,
+                       c.updated_at AS updated_at,
+                       c.memory_extracted_at AS memory_extracted_at,
+                       COUNT(m.id) AS message_count
+                FROM conversations c
+                INNER JOIN messages m ON m.conversation_id = c.id
+                LEFT JOIN user_profiles up ON up.user_id = c.user_id
+                WHERE c.user_id IS NOT NULL
+                  AND COALESCE(up.memory_enabled, 1) = 1
+                  AND datetime(c.updated_at) <= datetime('now', ?)
+                  AND datetime(c.updated_at) >= datetime('now', ?)
+                  AND (
+                        c.memory_extracted_at IS NULL
+                     OR datetime(c.memory_extracted_at) < datetime(c.updated_at)
+                  )
+                GROUP BY c.id
+                HAVING COUNT(m.id) >= ?
+                ORDER BY c.updated_at DESC
+                LIMIT ?
+                """,
+                (
+                    f"-{int(idle_minutes)} minutes",
+                    f"-{int(max_age_days)} days",
+                    int(min_messages),
+                    int(limit),
+                ),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
 
 
 async def upsert_user_profile(
@@ -4899,6 +5381,26 @@ async def upsert_user_profile(
                  updated_at = datetime('now')""",
             (user_id, new_display, new_full, new_occ, new_instr, int(new_mem)),
         )
+        if memory_enabled is not None and int(memory_enabled) == 0:
+            try:
+                await db.execute(
+                    "UPDATE user_profiles SET memory_epoch = COALESCE(memory_epoch, 0) + 1 WHERE user_id = ?",
+                    (user_id,),
+                )
+            except (sqlite3.OperationalError, aiosqlite.OperationalError):
+                pass
+            try:
+                await db.execute(
+                    """UPDATE background_jobs
+                       SET status = 'cancelled',
+                           invalidated_at = datetime('now'),
+                           last_error_code = 'memory_disabled',
+                           updated_at = datetime('now')
+                       WHERE user_id = ? AND job_type = 'memory_extract' AND status IN ('pending', 'running')""",
+                    (user_id,),
+                )
+            except (sqlite3.OperationalError, aiosqlite.OperationalError):
+                pass
         await db.commit()
     return await get_user_profile(user_id)
 
@@ -5168,6 +5670,7 @@ async def upsert_chat_turn_state(
     provider_id: str | None = None,
     error_message: str | None = None,
     tool_effects: Any = None,
+    commit: bool = True,
 ) -> None:
     """Persiste estado durável do turno por (user_id, request_id) para reconciliação pós-reload."""
     if not user_id or not request_id:
@@ -5213,7 +5716,8 @@ async def upsert_chat_turn_state(
                 effects_json,
             ),
         )
-        await db.commit()
+        if commit:
+            await db.commit()
     except (sqlite3.OperationalError, aiosqlite.OperationalError):
         pass
 
@@ -5356,5 +5860,68 @@ async def get_latest_incomplete_turn_for_conversation(
         return d
     except (sqlite3.OperationalError, aiosqlite.OperationalError):
         return None
+
+
+async def recover_interrupted_chat_turns(db_path: str | Path | None = None) -> dict[str, int]:
+    """Recupera estados de chat_turn_state deixados como accepted/streaming após restart."""
+    import json as _json
+    import uuid as _uuid
+
+    resolved_db = str(db_path or DB_PATH)
+    recovered_completed = 0
+    marked_incomplete = 0
+    try:
+        async with aiosqlite.connect(resolved_db, timeout=10.0) as db:
+            async with db.execute(
+                """SELECT id, user_id, request_id, conversation_id, assistant_message_id
+                   FROM chat_turn_state
+                   WHERE status IN ('accepted', 'streaming')"""
+            ) as cur:
+                rows = await cur.fetchall()
+
+            for row_id, uid, req_id, conv_id, asst_id in rows:
+                found_msg_id = None
+                found_content = None
+                if conv_id:
+                    candidate_id = asst_id
+                    if not candidate_id and uid and req_id:
+                        identity = _json.dumps([uid, req_id, "assistant"], separators=(",", ":"))
+                        candidate_id = str(_uuid.uuid5(_uuid.NAMESPACE_URL, "nexuslocal:chat-request:" + identity))
+                    if candidate_id:
+                        async with db.execute(
+                            """SELECT id, content FROM messages
+                               WHERE id = ? AND conversation_id = ? AND role = 'assistant'""",
+                            (candidate_id, conv_id),
+                        ) as mcur:
+                            mrow = await mcur.fetchone()
+                        if mrow:
+                            found_msg_id = mrow[0]
+                            found_content = mrow[1]
+
+                if found_msg_id:
+                    await db.execute(
+                        """UPDATE chat_turn_state
+                           SET status = 'completed',
+                               assistant_message_id = ?,
+                               partial_content = COALESCE(?, partial_content),
+                               updated_at = datetime('now')
+                           WHERE id = ? AND status IN ('accepted', 'streaming')""",
+                        (found_msg_id, found_content, row_id),
+                    )
+                    recovered_completed += 1
+                else:
+                    await db.execute(
+                        """UPDATE chat_turn_state
+                           SET status = 'incomplete',
+                               error_message = COALESCE(NULLIF(error_message, ''), 'Servidor reiniciado durante a resposta.'),
+                               updated_at = datetime('now')
+                           WHERE id = ? AND status IN ('accepted', 'streaming')""",
+                        (row_id,),
+                    )
+                    marked_incomplete += 1
+            await db.commit()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        pass
+    return {"completed": recovered_completed, "incomplete": marked_incomplete}
 
 

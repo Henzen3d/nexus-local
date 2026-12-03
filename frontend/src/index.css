@@ -3904,7 +3904,7 @@ html[data-theme="light"] .plus-menu-item:hover:not(:disabled) {
   position: absolute;
   bottom: calc(100% + 12px);
   left: 0;
-  width: 224px;
+  width: 248px;
   max-width: calc(100vw - 24px);
   max-height: min(440px, calc(100vh - 120px));
   overflow-y: auto;
@@ -10492,6 +10492,154 @@ html[data-theme="dark"] .claude-btn-synthesize {
   padding: 14px 20px;
   border-top: 1px solid var(--hairline);
   background: var(--surface-card);
+}
+
+.claude-supported-formats-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.claude-supported-formats-hint.inline {
+  margin: 0 0 8px;
+}
+.context-version-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--surface-soft);
+  color: var(--muted);
+}
+.context-card-statuses {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.context-status-pill.status-partial {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+.context-status-pill.status-lexical {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--surface-soft);
+  color: var(--muted);
+  border: 1px solid var(--hairline);
+}
+.context-retry-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #ef4444 40%, var(--hairline));
+  background: color-mix(in srgb, #ef4444 10%, transparent);
+  color: #dc2626;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.claude-project-diagnostics {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.claude-diagnostics-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.claude-diag-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--hairline);
+  background: var(--surface-card);
+}
+.claude-diag-pill.status-healthy {
+  color: #15803d;
+  border-color: color-mix(in srgb, #22c55e 35%, var(--hairline));
+}
+.claude-diag-pill.status-lagging_index,
+.claude-diag-pill.status-budget_trim {
+  color: #b45309;
+  border-color: color-mix(in srgb, #f59e0b 35%, var(--hairline));
+}
+.claude-file-section-card {
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--hairline);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.claude-file-orig-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.claude-orig-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.claude-orig-pill.is-available {
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: #15803d;
+}
+.claude-orig-pill.is-missing {
+  background: color-mix(in srgb, #f59e0b 16%, transparent);
+  color: #b45309;
+}
+.claude-file-coverage-note {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
+}
+.claude-file-coverage-note.is-partial {
+  border-color: color-mix(in srgb, #f59e0b 45%, var(--hairline));
+}
+.claude-file-coverage-note.is-error {
+  border-color: color-mix(in srgb, #ef4444 45%, var(--hairline));
+  color: #dc2626;
+}
+.claude-file-versions-list {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.claude-file-versions-list ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.memory-version-pill.is-removed {
+  color: #dc2626;
+  border-color: color-mix(in srgb, #ef4444 35%, var(--hairline));
 }
 
 /* Interatividade aprimorada do card de contexto */

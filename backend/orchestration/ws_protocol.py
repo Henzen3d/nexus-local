@@ -153,6 +153,7 @@ class StreamEndSuccess(BaseModel):
 
     memory_used: Optional[list[dict[str, Any]]] = None
     memory_none_relevant: Optional[bool] = None
+    project_sources: Optional[list[dict[str, Any]]] = None
     turn_status: Optional[str] = None
 
     web_search_used: Optional[bool] = None

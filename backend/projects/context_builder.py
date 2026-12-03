@@ -381,23 +381,49 @@ def _format_file_block(chunks: list[dict]) -> str:
     ]
     for idx, c in enumerate(chunks, 1):
         name = c.get("filename") or "arquivo"
+        locator = c.get("locator")
+        ver = c.get("version_number")
         score = c.get("score")
         src = c.get("source") or "file"
-        origin = f"{name} ({src})" if src != "file" else name
+        parts_origin = [name]
+        if ver and int(ver) > 1:
+            parts_origin.append(f"v{ver}")
+        if locator:
+            parts_origin.append(str(locator))
+        if src != "file":
+            parts_origin.append(str(src))
+        origin = " | ".join(parts_origin)
         lines.append(wrap_source(idx, origin, c.get("chunk_text") or "", score=score))
     return "\n".join(lines)
 
 
-def _format_chat_block(chunks: list[dict]) -> str:
-    if not chunks:
+def _format_chat_block(chunks: list[dict], status_note: str = "") -> str:
+    if not chunks and not status_note:
         return ""
     lines = [
         "## Trechos de outras conversas deste projeto (não do chat atual)",
-        "Use apenas se for relevante; não invente contexto que não esteja aqui.",
+        "Use apenas se for relevante; cite a conversa de origem, quem disse o quê e a data quando responder.",
     ]
+    if status_note:
+        lines.append(f"Observação de busca: {status_note}")
     for idx, c in enumerate(chunks, 1):
         score = c.get("score")
-        lines.append(wrap_source(idx, "conversa_relacionada", c.get("chunk_text") or "", score=score))
+        conv_title = c.get("conversation_title") or "Conversa sem título"
+        conv_id = c.get("conversation_id") or ""
+        msg_id = c.get("message_id") or ""
+        created_at = c.get("created_at") or ""
+        author = c.get("author_role") or "turn"
+        meta = [f"Conversa: {conv_title}"]
+        if conv_id:
+            meta.append(f"conv_id={conv_id}")
+        if msg_id:
+            meta.append(f"msg_id={msg_id}")
+        if author:
+            meta.append(f"autor={author}")
+        if created_at:
+            meta.append(f"data={created_at}")
+        origin = " | ".join(meta)
+        lines.append(wrap_source(idx, origin, c.get("chunk_text") or "", score=score))
     return "\n".join(lines)
 
 

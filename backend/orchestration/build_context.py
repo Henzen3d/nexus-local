@@ -20,6 +20,7 @@ from backend.database import (
     get_user_profile,
     get_relevant_memory,
     get_memory_context_metadata,
+    is_continuation_or_elliptical_query,
 )
 
 import aiosqlite
@@ -264,6 +265,7 @@ async def build_memory_context(
     *,
     may_use_external_fallback: bool = False,
     active_project_id: Any = _UNSET,
+    recent_context: str | None = None,
 ) -> tuple[str, str]:
     """Carrega perfil + memórias isoladas pelo projeto ativo e retorna (memory_text, fingerprint)."""
     if not user or "id" not in user or not use_memory:
@@ -315,6 +317,8 @@ async def build_memory_context(
 
             async def _fetch_relevant_memory():
                 t0 = time.perf_counter()
+                is_elliptical = is_continuation_or_elliptical_query(user_message or "")
+                intent_budget = 10 if is_elliptical else None
                 try:
                     try:
                         return await get_relevant_memory(
@@ -323,14 +327,25 @@ async def build_memory_context(
                             limit=30,
                             request_context=request_context,
                             project_id=resolved_project_id,
+                            recent_context=recent_context,
+                            intent_budget=intent_budget,
                         )
                     except TypeError:
-                        return await get_relevant_memory(
-                            user_id,
-                            user_message or "",
-                            limit=30,
-                            request_context=request_context,
-                        )
+                        try:
+                            return await get_relevant_memory(
+                                user_id,
+                                user_message or "",
+                                limit=30,
+                                request_context=request_context,
+                                project_id=resolved_project_id,
+                            )
+                        except TypeError:
+                            return await get_relevant_memory(
+                                user_id,
+                                user_message or "",
+                                limit=30,
+                                request_context=request_context,
+                            )
                 finally:
                     if request_context and hasattr(request_context, "record_phase"):
                         request_context.record_phase("memory_relevance", t0)
@@ -430,6 +445,7 @@ async def resolve_project_context(
     now: Any | None = None,
     *,
     resolved_project_id: Any = _UNSET,
+    user_message_id: str | None = None,
 ) -> tuple[str | None, str]:
     """Resolve o project_id ativo e, se houver, constrói o context RAG."""
     if resolved_project_id is _UNSET:
@@ -551,8 +567,13 @@ async def resolve_project_context(
             safe_input_tokens=safe_input,
             request_context=request_context,
             user_id=user["id"],
+            conversation_history=history,
+            exclude_message_id=user_message_id,
         )
         system_instruction = pctx.system_content
+        if request_context and hasattr(request_context, "set_memo"):
+            request_context.set_memo("project_sources", list(pctx.project_sources or []))
+            request_context.set_memo("project_context_debug", dict(pctx.debug or {}))
 
         if pctx.budget_note:
             try:

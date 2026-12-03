@@ -16,6 +16,7 @@ import {
   MoreVertical,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Star,
@@ -30,7 +31,7 @@ import { SimpleModeSelector } from './SimpleModeSelector'
 import { PlusActionMenu } from './PlusActionMenu'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { differenceInLocalDays, parseUtc } from '../lib/dates'
-import type { Project, ProjectChat, ProjectFile, ProjectCapacity } from '../types'
+import type { Project, ProjectChat, ProjectFile, ProjectCapacity, ProjectDiagnostics } from '../types'
 
 type SortKey = 'updated' | 'name' | 'created'
 
@@ -435,9 +436,13 @@ function ProjectDetailPage({
   const [isListening, setIsListening] = useState(false)
 
   const [selectedFile, setSelectedFile] = useState<ProjectFile | null>(null)
+  const [selectedFileDetails, setSelectedFileDetails] = useState<ProjectFile | null>(null)
   const [fileTextCopied, setFileTextCopied] = useState(false)
   const [loadingFileContent, setLoadingFileContent] = useState(false)
   const [fileContentText, setFileContentText] = useState<string | null>(null)
+  const [reindexingFileId, setReindexingFileId] = useState<string | null>(null)
+  const [diagnostics, setDiagnostics] = useState<ProjectDiagnostics | null>(null)
+  const [repairingIndex, setRepairingIndex] = useState(false)
   const [enhancing, setEnhancing] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -462,17 +467,19 @@ function ProjectDetailPage({
     setLoadError(false)
     ;(async () => {
       try {
-        const [p, f, c, cap] = await Promise.all([
+        const [p, f, c, cap, diag] = await Promise.all([
           api.getProject(projectId),
           api.listProjectFiles(projectId),
           api.listProjectChats(projectId),
           api.getProjectCapacity(projectId),
+          api.getProjectDiagnostics(projectId).catch(() => null),
         ])
         if (cancelled) return
         setProject(p)
         setFiles(f)
         setChats(c)
         setCapacity(cap)
+        setDiagnostics(diag)
         setInstructionsDraft(p.instructions || '')
         setMemoryDraft(p.memory?.summary_text || '')
         setDescDraft(p.description || '')
@@ -491,16 +498,18 @@ function ProjectDetailPage({
 
   const refresh = useCallback(async () => {
     try {
-      const [p, f, c, cap] = await Promise.all([
+      const [p, f, c, cap, diag] = await Promise.all([
         api.getProject(projectId),
         api.listProjectFiles(projectId),
         api.listProjectChats(projectId),
         api.getProjectCapacity(projectId),
+        api.getProjectDiagnostics(projectId).catch(() => null),
       ])
       setProject(p)
       setFiles(f)
       setChats(c)
       setCapacity(cap)
+      setDiagnostics(diag)
       setInstructionsDraft(p.instructions || '')
       setMemoryDraft(p.memory?.summary_text || '')
       setDescDraft(p.description || '')
@@ -547,16 +556,17 @@ function ProjectDetailPage({
     return files.filter((f) => f.filename.toLowerCase().includes(q))
   }, [files, fileSearchQuery])
 
-  // Carrega texto extraído detalhado ao selecionar arquivo, se ainda não estiver presente
+  // Carrega detalhes e conteúdo extraído ao abrir um arquivo (sem trafegar corpos na listagem)
   useEffect(() => {
     if (!selectedFile) {
+      setSelectedFileDetails(null)
       setFileContentText(null)
       setFileTextCopied(false)
       return
     }
+    setSelectedFileDetails(selectedFile)
     if (selectedFile.extracted_text) {
       setFileContentText(selectedFile.extracted_text)
-      return
     }
     let active = true
     setLoadingFileContent(true)
@@ -564,11 +574,12 @@ function ProjectDetailPage({
       .getProjectFileDetails(projectId, selectedFile.id)
       .then((details) => {
         if (active) {
+          setSelectedFileDetails(details)
           setFileContentText(details.extracted_text || '')
         }
       })
       .catch(() => {
-        if (active) setFileContentText('')
+        if (active && !selectedFile.extracted_text) setFileContentText('')
       })
       .finally(() => {
         if (active) setLoadingFileContent(false)
@@ -577,6 +588,45 @@ function ProjectDetailPage({
       active = false
     }
   }, [projectId, selectedFile])
+
+  const handleReindexFile = async (fileId: string) => {
+    if (reindexingFileId) return
+    setReindexingFileId(fileId)
+    try {
+      const res = await api.reindexProjectFile(projectId, fileId)
+      await refresh()
+      if (selectedFile?.id === fileId) {
+        const details = await api.getProjectFileDetails(projectId, fileId).catch(() => null)
+        if (details) {
+          setSelectedFileDetails(details)
+          setFileContentText(details.extracted_text || '')
+        }
+      }
+      if (res.ok) {
+        showToast(t('projects.reindexedSuccess', { defaultValue: 'Arquivo reprocessado com sucesso' }), 'success')
+      } else {
+        showToast(res.error || t('projects.indexError', { defaultValue: 'Erro ao reprocessar arquivo' }), 'error')
+      }
+    } catch {
+      showToast(t('projects.indexError', { defaultValue: 'Erro ao reprocessar arquivo' }), 'error')
+    } finally {
+      setReindexingFileId(null)
+    }
+  }
+
+  const handleRepairIndex = async () => {
+    if (repairingIndex) return
+    setRepairingIndex(true)
+    try {
+      await api.repairProjectIndex(projectId, true)
+      await refresh()
+      showToast(t('projects.indexRepaired', { defaultValue: 'Índice do projeto atualizado' }), 'success')
+    } catch {
+      showToast(t('common.error', { defaultValue: 'Erro ao reparar índice' }), 'error')
+    } finally {
+      setRepairingIndex(false)
+    }
+  }
 
   if (!project) {
     return (
@@ -989,6 +1039,7 @@ function ProjectDetailPage({
                 <div className="claude-composer-toolbar">
                   <PlusActionMenu
                     onOpenFilePicker={() => fileInputRef.current?.click()}
+                    contextMode="project"
                     onEnhance={handleEnhancePrompt}
                     enhancing={enhancing}
                     hasText={!!composer.trim()}
@@ -1196,8 +1247,8 @@ function ProjectDetailPage({
                     className="claude-icon-btn sm"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading}
-                    title={t('projects.addFile', { defaultValue: 'Adicionar arquivo' })}
-                    aria-label={t('projects.addFile', { defaultValue: 'Adicionar arquivo' })}
+                    title={t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })}
+                    aria-label={t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })}
                   >
                     <Plus size={16} strokeWidth={2} />
                   </button>
@@ -1206,6 +1257,7 @@ function ProjectDetailPage({
                     type="file"
                     multiple
                     hidden
+                    accept=".pdf,.docx,.csv,.md,.txt"
                     onChange={(e) => onUpload(e.target.files)}
                   />
                 </div>
@@ -1305,63 +1357,144 @@ function ProjectDetailPage({
                         'Adicione PDFs, documentos ou outros textos para usar como referência neste projeto.',
                     })}
                   </p>
+                  <span className="claude-supported-formats-hint">
+                    {t('projects.supportedFormatsHint', {
+                      defaultValue: 'Formatos lidos: PDF, DOCX, CSV, MD e TXT (até 25 MB)',
+                    })}
+                  </span>
                 </div>
               ) : filteredFiles.length === 0 ? (
                 <p className="claude-files-not-found">
                   {t('projects.noFilesFound', { defaultValue: 'Nenhum arquivo corresponde à busca.' })}
                 </p>
               ) : (
-                <div className="claude-context-grid">
-                  {filteredFiles.map((f) => {
-                    const ext = getExtensionBadge(f.filename)
-                    return (
-                      <div
-                        key={f.id}
-                        className="claude-context-card"
-                        title={t('projects.viewDocumentHint', { defaultValue: `Clique para visualizar ${f.filename}` })}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setSelectedFile(f)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            setSelectedFile(f)
-                          }
-                        }}
-                      >
-                        <div className="context-card-top">
-                          <span className="context-file-name">{f.filename}</span>
-                          <button
-                            type="button"
-                            className="context-file-delete-btn"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onDeleteFile(f.id, f.filename)
-                            }}
-                            title={t('common.delete', { defaultValue: 'Remover arquivo' })}
-                            aria-label={t('common.delete', { defaultValue: 'Remover arquivo' })}
-                          >
-                            <X size={12} />
-                          </button>
+                <>
+                  <p className="claude-supported-formats-hint inline">
+                    {t('projects.supportedFormatsHint', {
+                      defaultValue: 'Formatos lidos: PDF, DOCX, CSV, MD e TXT (até 25 MB)',
+                    })}
+                  </p>
+                  <div className="claude-context-grid">
+                    {filteredFiles.map((f) => {
+                      const ext = getExtensionBadge(f.filename)
+                      const isReady = f.index_status === 'ready' || f.index_status === 'indexed'
+                      const isPartial = f.extraction_status === 'partial'
+                      const isError = f.index_status === 'error'
+                      return (
+                        <div
+                          key={f.id}
+                          className="claude-context-card"
+                          title={t('projects.viewDocumentHint', { defaultValue: `Clique para visualizar ${f.filename}` })}
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => setSelectedFile(f)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setSelectedFile(f)
+                            }
+                          }}
+                        >
+                          <div className="context-card-top">
+                            <span className="context-file-name">{f.filename}</span>
+                            <button
+                              type="button"
+                              className="context-file-delete-btn"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onDeleteFile(f.id, f.filename)
+                              }}
+                              title={t('common.delete', { defaultValue: 'Remover arquivo' })}
+                              aria-label={t('common.delete', { defaultValue: 'Remover arquivo' })}
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                          <div className="context-card-sub">
+                            <span className="context-file-size">{formatBytes(f.file_size || f.size_bytes)}</span>
+                            {(f.version_number ?? 1) > 1 && (
+                              <span className="context-version-badge">v{f.version_number}</span>
+                            )}
+                          </div>
+                          <div className="context-card-bottom">
+                            <span className="context-ext-badge">{ext}</span>
+                            <div className="context-card-statuses">
+                              {f.index_status === 'pending' || f.index_status === 'indexing' ? (
+                                <span className="context-status-pill status-indexing" title={t('projects.indexing', { defaultValue: 'Indexando…' })}>
+                                  <span className="indexing-dot" />
+                                </span>
+                              ) : isError ? (
+                                <button
+                                  type="button"
+                                  className="context-retry-inline-btn"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    void handleReindexFile(f.id)
+                                  }}
+                                  disabled={reindexingFileId === f.id}
+                                  title={f.index_error || t('projects.retryIndex', { defaultValue: 'Tentar novamente' })}
+                                >
+                                  <RefreshCw size={11} className={reindexingFileId === f.id ? 'spin' : ''} />
+                                  <span>{t('common.retry', { defaultValue: 'Tentar novamente' })}</span>
+                                </button>
+                              ) : isPartial ? (
+                                <span
+                                  className="context-status-pill status-partial"
+                                  title={f.extraction_coverage?.summary || t('projects.partialRead', { defaultValue: 'Leitura parcial' })}
+                                >
+                                  {t('projects.partialBadge', { defaultValue: 'Parcial' })}
+                                </span>
+                              ) : isReady && f.search_capability === 'lexical_only' ? (
+                                <span
+                                  className="context-status-pill status-lexical"
+                                  title={t('projects.lexicalOnlyHint', { defaultValue: 'Busca por texto disponível (sem vetores)' })}
+                                >
+                                  {t('projects.textSearchBadge', { defaultValue: 'Texto' })}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
-                        <div className="context-card-sub">
-                          <span className="context-file-size">{formatBytes(f.file_size || f.size_bytes)}</span>
-                        </div>
-                        <div className="context-card-bottom">
-                          <span className="context-ext-badge">{ext}</span>
-                          {f.index_status === 'pending' || f.index_status === 'indexing' ? (
-                            <span className="context-status-pill status-indexing" title="Indexando…">
-                              <span className="indexing-dot" />
-                            </span>
-                          ) : f.index_status === 'error' ? (
-                            <span className="context-status-pill status-error" title={f.index_error || 'Erro ao indexar'}>
-                              !
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    )
-                  })}
+                      )
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* Diagnóstico simples do índice e cobertura */}
+              {diagnostics && (
+                <div className="claude-project-diagnostics">
+                  <div className="claude-diagnostics-row">
+                    <span>
+                      {t('projects.diagnosticsSummary', {
+                        convs: diagnostics.conversations_count,
+                        pct: diagnostics.coverage_percent,
+                        defaultValue: `${diagnostics.conversations_count} conversa(s) · Índice: ${diagnostics.coverage_percent}%`,
+                      })}
+                    </span>
+                    <span className={`claude-diag-pill status-${diagnostics.status}`}>
+                      {diagnostics.status === 'healthy'
+                        ? t('projects.diagHealthy', { defaultValue: 'Saudável' })
+                        : diagnostics.status === 'lagging_index'
+                        ? t('projects.diagLagging', { defaultValue: 'Índice atrasado' })
+                        : diagnostics.status === 'budget_trim'
+                        ? t('projects.diagBudgetTrim', { defaultValue: 'Corte por orçamento' })
+                        : diagnostics.status === 'low_relevance'
+                        ? t('projects.diagLowRelevance', { defaultValue: 'Baixa relevância' })
+                        : t('projects.diagEmpty', { defaultValue: 'Vazio' })}
+                    </span>
+                  </div>
+                  {(diagnostics.coverage_percent < 100 || diagnostics.files_error_count > 0) && (
+                    <button
+                      type="button"
+                      className="claude-link-btn sm"
+                      onClick={handleRepairIndex}
+                      disabled={repairingIndex}
+                    >
+                      <RefreshCw size={11} className={repairingIndex ? 'spin' : ''} />
+                      {t('projects.repairIndex', { defaultValue: 'Reparar índice' })}
+                    </button>
+                  )}
                 </div>
               )}
             </section>
@@ -1438,7 +1571,19 @@ function ProjectDetailPage({
       )}
 
       {/* Modal de Visualização e Inspeção de Arquivo Anexado */}
-      {selectedFile && (
+      {selectedFile && (() => {
+        const activeFile = selectedFileDetails || selectedFile
+        const isReady = activeFile.index_status === 'ready' || activeFile.index_status === 'indexed'
+        const isError = activeFile.index_status === 'error'
+        const originalOk = activeFile.original_available !== false
+        const coverage = activeFile.extraction_coverage
+        const searchCapLabel =
+          activeFile.search_capability === 'semantic_and_lexical'
+            ? t('projects.searchSemanticAndLexical', { defaultValue: 'Busca semântica e por texto' })
+            : activeFile.search_capability === 'lexical_only'
+            ? t('projects.searchLexicalOnly', { defaultValue: 'Busca por texto (sem vetores)' })
+            : t('projects.searchUnavailable', { defaultValue: 'Busca indisponível' })
+        return (
         <div className="claude-modal-overlay" onClick={() => setSelectedFile(null)}>
           <div
             className="claude-modal claude-file-modal"
@@ -1448,10 +1593,13 @@ function ProjectDetailPage({
           >
             <div className="claude-file-modal-header">
               <div className="claude-file-modal-title-wrap">
-                <span className="context-ext-badge">{getExtensionBadge(selectedFile.filename)}</span>
-                <h3 className="claude-file-modal-title" title={selectedFile.filename}>
-                  {selectedFile.filename}
+                <span className="context-ext-badge">{getExtensionBadge(activeFile.filename)}</span>
+                <h3 className="claude-file-modal-title" title={activeFile.filename}>
+                  {activeFile.filename}
                 </h3>
+                {(activeFile.version_number ?? 1) > 1 && (
+                  <span className="context-version-badge">v{activeFile.version_number}</span>
+                )}
               </div>
               <button
                 type="button"
@@ -1464,94 +1612,163 @@ function ProjectDetailPage({
             </div>
 
             <div className="claude-file-modal-meta">
-              <span>{formatBytes(selectedFile.file_size || selectedFile.size_bytes)}</span>
+              <span>{formatBytes(activeFile.file_size || activeFile.size_bytes)}</span>
               <span>•</span>
-              <span>~{selectedFile.token_estimate ?? selectedFile.token_count ?? 0} tokens</span>
+              <span>~{activeFile.token_estimate ?? activeFile.token_count ?? 0} tokens</span>
               <span>•</span>
               <span>
-                {selectedFile.index_status === 'indexed'
-                  ? t('projects.indexed', { defaultValue: 'Indexado' })
-                  : selectedFile.index_status === 'indexing'
+                {isReady
+                  ? t('projects.ready', { defaultValue: 'Pronto' })
+                  : activeFile.index_status === 'indexing'
                   ? t('projects.indexing', { defaultValue: 'Indexando…' })
-                  : selectedFile.index_status === 'error'
+                  : isError
                   ? t('projects.indexError', { defaultValue: 'Erro na indexação' })
                   : t('projects.pending', { defaultValue: 'Pendente' })}
               </span>
+              <span>•</span>
+              <span>{searchCapLabel}</span>
             </div>
 
             <div className="claude-file-modal-body">
-              {/* Se for PDF, renderiza visualizador embutido */}
-              {selectedFile.filename.toLowerCase().endsWith('.pdf') ? (
-                <iframe
-                  className="claude-file-pdf-frame"
-                  src={api.getProjectFileContentUrl(projectId, selectedFile.id)}
-                  title={selectedFile.filename}
-                />
-              ) : /\.(png|jpe?g|webp|gif|svg)$/i.test(selectedFile.filename) ? (
-                <img
-                  className="claude-file-img-preview"
-                  src={api.getProjectFileContentUrl(projectId, selectedFile.id)}
-                  alt={selectedFile.filename}
-                />
-              ) : null}
-
-              {/* Texto extraído do arquivo (usado pelo contexto do LLM) */}
-              <div className="claude-file-text-box">
+              {/* Seção 1: Original */}
+              <div className="claude-file-section-card">
                 <div className="claude-file-text-box-head">
-                  <strong>{t('projects.extractedTextLabel', { defaultValue: 'Texto Extraído (Injetado no Modelo):' })}</strong>
-                  {fileContentText && (
-                    <button
-                      type="button"
-                      className="claude-link-btn"
-                      onClick={handleCopyFileText}
-                      title={t('common.copy', { defaultValue: 'Copiar' })}
-                    >
-                      {fileTextCopied ? (
-                        <>
-                          <Check size={12} /> {t('common.copied', { defaultValue: 'Copiado!' })}
-                        </>
-                      ) : (
-                        <>
-                          <Copy size={12} /> {t('common.copyText', { defaultValue: 'Copiar texto' })}
-                        </>
-                      )}
-                    </button>
+                  <strong>{t('projects.originalSectionTitle', { defaultValue: 'Original' })}</strong>
+                  <span className={`claude-orig-pill ${originalOk ? 'is-available' : 'is-missing'}`}>
+                    {originalOk
+                      ? t('projects.originalAvailable', { defaultValue: 'Original disponível' })
+                      : t('projects.originalMissing', { defaultValue: 'Original ausente no disco' })}
+                  </span>
+                </div>
+                <div className="claude-file-orig-meta">
+                  <span>{t('projects.formatLabel', { defaultValue: 'Formato' })}: {activeFile.mime_type || getExtensionBadge(activeFile.filename)}</span>
+                  {activeFile.file_hash && (
+                    <span>SHA-256: {activeFile.file_hash.slice(0, 12)}…</span>
                   )}
                 </div>
 
-                {loadingFileContent ? (
+                {originalOk && activeFile.filename.toLowerCase().endsWith('.pdf') ? (
+                  <iframe
+                    className="claude-file-pdf-frame"
+                    src={api.getProjectFileContentUrl(projectId, activeFile.id)}
+                    title={activeFile.filename}
+                  />
+                ) : originalOk && /\.(png|jpe?g|webp|gif|svg)$/i.test(activeFile.filename) ? (
+                  <img
+                    className="claude-file-img-preview"
+                    src={api.getProjectFileContentUrl(projectId, activeFile.id)}
+                    alt={activeFile.filename}
+                  />
+                ) : null}
+              </div>
+
+              {/* Seção 2: Conteúdo lido */}
+              <div className="claude-file-text-box claude-file-section-card">
+                <div className="claude-file-text-box-head">
+                  <strong>{t('projects.readContentLabel', { defaultValue: 'Conteúdo lido' })}</strong>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    {isError && (
+                      <button
+                        type="button"
+                        className="claude-link-btn"
+                        onClick={() => void handleReindexFile(activeFile.id)}
+                        disabled={reindexingFileId === activeFile.id}
+                      >
+                        <RefreshCw size={12} className={reindexingFileId === activeFile.id ? 'spin' : ''} />
+                        {t('common.retry', { defaultValue: 'Tentar novamente' })}
+                      </button>
+                    )}
+                    {fileContentText && (
+                      <button
+                        type="button"
+                        className="claude-link-btn"
+                        onClick={handleCopyFileText}
+                        title={t('common.copy', { defaultValue: 'Copiar' })}
+                      >
+                        {fileTextCopied ? (
+                          <>
+                            <Check size={12} /> {t('common.copied', { defaultValue: 'Copiado!' })}
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={12} /> {t('common.copyText', { defaultValue: 'Copiar texto' })}
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {(coverage?.summary || activeFile.index_error) && (
+                  <div className={`claude-file-coverage-note ${isError ? 'is-error' : activeFile.extraction_status === 'partial' ? 'is-partial' : ''}`}>
+                    {isError && activeFile.index_error
+                      ? activeFile.index_error
+                      : coverage?.summary}
+                  </div>
+                )}
+
+                {loadingFileContent && !fileContentText ? (
                   <p className="placeholder-text">{t('common.loading', { defaultValue: 'Carregando conteúdo…' })}</p>
                 ) : fileContentText ? (
                   <pre className="claude-file-text-content">{fileContentText}</pre>
                 ) : (
                   <p className="placeholder-text">
-                    {selectedFile.index_status === 'indexing'
+                    {activeFile.index_status === 'indexing'
                       ? t('projects.extractingText', { defaultValue: 'Extraindo e indexando texto…' })
                       : t('projects.noExtractedText', { defaultValue: 'Nenhum texto extraído disponível para este arquivo.' })}
                   </p>
+                )}
+
+                {activeFile.versions && activeFile.versions.length > 1 && (
+                  <div className="claude-file-versions-list">
+                    <strong>{t('projects.revisionsLabel', { defaultValue: 'Revisões' })}:</strong>
+                    <ul>
+                      {activeFile.versions.map((v) => (
+                        <li key={v.id}>
+                          <span>v{v.version_number}</span>
+                          <span>· {formatBytes(v.size_bytes)}</span>
+                          <span>· {v.status}</span>
+                          {v.error_message && <span className="is-error">({v.error_message})</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </div>
 
             <div className="claude-file-modal-footer">
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <a
-                  href={api.getProjectFileContentUrl(projectId, selectedFile.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="claude-btn-ghost sm"
-                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <ExternalLink size={14} /> {t('projects.openInNewTab', { defaultValue: 'Abrir original' })}
-                </a>
-                <a
-                  href={api.getProjectFileContentUrl(projectId, selectedFile.id)}
-                  download={selectedFile.filename}
-                  className="claude-btn-ghost sm"
-                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Download size={14} /> {t('common.download', { defaultValue: 'Baixar' })}
-                </a>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                {originalOk ? (
+                  <>
+                    <a
+                      href={api.getProjectFileContentUrl(projectId, activeFile.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="claude-btn-ghost sm"
+                      style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <ExternalLink size={14} /> {t('projects.openInNewTab', { defaultValue: 'Abrir original' })}
+                    </a>
+                    <a
+                      href={api.getProjectFileContentUrl(projectId, activeFile.id, true)}
+                      download={activeFile.filename}
+                      className="claude-btn-ghost sm"
+                      style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <Download size={14} /> {t('common.download', { defaultValue: 'Baixar' })}
+                    </a>
+                  </>
+                ) : fileContentText ? (
+                  <a
+                    href={api.getProjectFileContentUrl(projectId, activeFile.id, true)}
+                    download={`${activeFile.filename}.txt`}
+                    className="claude-btn-ghost sm"
+                    style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <Download size={14} /> {t('projects.downloadRecoveredText', { defaultValue: 'Baixar texto recuperado' })}
+                  </a>
+                ) : null}
               </div>
               <button
                 type="button"
@@ -1563,7 +1780,8 @@ function ProjectDetailPage({
             </div>
           </div>
         </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

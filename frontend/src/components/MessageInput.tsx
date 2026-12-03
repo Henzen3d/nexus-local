@@ -44,6 +44,7 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const projectFileInputRef = useRef<HTMLInputElement>(null)
   const photoInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
 
@@ -380,6 +381,31 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
     useStore.getState().setView('library')
   }
 
+  const handleOpenProjectUpload = () => {
+    if (!activeProjectId) return
+    projectFileInputRef.current?.click()
+  }
+
+  const handleProjectFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0 || !activeProjectId) return
+    let uploaded = 0
+    try {
+      for (let i = 0; i < files.length; i++) {
+        await api.uploadProjectFile(activeProjectId, files[i])
+        uploaded++
+      }
+      if (uploaded > 0) {
+        showToast(t('projects.promotedAttachment', { defaultValue: 'Arquivo disponibilizado no projeto' }), 'success')
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : t('projects.uploadError', { defaultValue: 'Falha no upload' })
+      showToast(msg, msg.includes('duplicado') ? 'info' : 'error')
+    } finally {
+      if (projectFileInputRef.current) projectFileInputRef.current.value = ''
+    }
+  }
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
     const activeModelId = files && files.length > 0 ? await ensureRouteReady() : null
@@ -529,6 +555,14 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
       />
       <input
         type="file"
+        ref={projectFileInputRef}
+        onChange={handleProjectFileChange}
+        style={{ display: 'none' }}
+        multiple
+        accept=".pdf,.docx,.txt,.csv,.md"
+      />
+      <input
+        type="file"
         ref={photoInputRef}
         onChange={handleFileChange}
         style={{ display: 'none' }}
@@ -630,6 +664,9 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
                 onOpenPhotoPicker={handleOpenPhotoPicker}
                 onOpenCameraPicker={handleOpenCameraPicker}
                 onOpenLibrary={handleOpenLibrary}
+                onUploadToProject={handleOpenProjectUpload}
+                hasActiveProject={!!activeProjectId}
+                contextMode="chat"
                 onEnhance={handleEnhance}
                 enhancing={enhancing}
                 hasText={!!text.trim()}
@@ -695,6 +732,9 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
                   onOpenPhotoPicker={handleOpenPhotoPicker}
                   onOpenCameraPicker={handleOpenCameraPicker}
                   onOpenLibrary={handleOpenLibrary}
+                  onUploadToProject={handleOpenProjectUpload}
+                  hasActiveProject={!!activeProjectId}
+                  contextMode="chat"
                   onEnhance={handleEnhance}
                   enhancing={enhancing}
                   hasText={!!text.trim()}

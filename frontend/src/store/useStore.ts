@@ -1,7 +1,7 @@
 import type { UiError } from '../lib/nexusUi'
 import { create } from 'zustand'
 import type { ChatRequest } from '../types'
-import type { Artifact, Conversation, ConversationDetail, Message, Model, CacheStats, CacheSettings, FusionStatusEntry, Attachment, LibraryItem, WebSearchSource, AutoRouteDecisionInfo, UiEnvelope, ProgressBlock, IntelligentUiConfig, ProcessStep, ProactiveInsight, ProactiveAckAction, ProactiveChannelHint, ProactiveExpandMode, ProactiveSettings, ToastItem, CompanionMessage, MemoryUsedItem } from '../types'
+import type { Artifact, Conversation, ConversationDetail, Message, Model, CacheStats, CacheSettings, FusionStatusEntry, Attachment, LibraryItem, WebSearchSource, AutoRouteDecisionInfo, UiEnvelope, ProgressBlock, IntelligentUiConfig, ProcessStep, ProactiveInsight, ProactiveAckAction, ProactiveChannelHint, ProactiveExpandMode, ProactiveSettings, ToastItem, CompanionMessage, MemoryUsedItem, ProjectSourceItem } from '../types'
 import { api } from '../api/client'
 import i18n, { detectInitialLocale } from '../i18n'
 import {
@@ -52,6 +52,22 @@ function isAutoOptIn(): boolean {
   } catch {
     return false
   }
+}
+
+let _pendingTurnPollTimer: ReturnType<typeof setTimeout> | null = null
+let _pendingTurnPollReqId: string | null = null
+let _pendingTurnPollAttempt = 0
+
+const PENDING_TURN_BACKOFF_MS = [800, 1200, 2000, 3000, 5000]
+const MAX_PENDING_TURN_POLL_ATTEMPTS = 25
+
+function stopPendingTurnPolling() {
+  if (_pendingTurnPollTimer !== null) {
+    clearTimeout(_pendingTurnPollTimer)
+    _pendingTurnPollTimer = null
+  }
+  _pendingTurnPollReqId = null
+  _pendingTurnPollAttempt = 0
 }
 
 function setAutoOptIn(on: boolean) {
@@ -321,7 +337,7 @@ interface AppState {
   startProcessStep: (step: ProcessStep) => void
   updateProcessStep: (id: string, update: Partial<Pick<ProcessStep, 'detail' | 'subSteps' | 'status'>>) => void
   uiCorrectionRequested: Record<string, boolean>
-  finalizeStream: (messageId: string, artifactMeta?: { id: string; type: string; title: string }, artifacts?: { id: string; type: string; title: string }[], relayUsed?: boolean, relayModel?: string | null, webSearchUsed?: boolean, webSearchQuery?: string, webSearchSources?: WebSearchSource[], wasFallback?: boolean, uiBlocks?: UiEnvelope | null, processDurationMs?: number, serverSteps?: ProcessStep[], uiErrors?: UiError[], uiDropped?: number, finalModelId?: string | null, finalModelName?: string | null, finalProviderId?: string | null, requestedModel?: string | null, servedBy?: string | null, failoverTier?: string | null, spliced?: boolean, outcome?: string, attemptCount?: number, memoryUsed?: MemoryUsedItem[], memoryNoneRelevant?: boolean, relayStatus?: string | null) => void
+  finalizeStream: (messageId: string, artifactMeta?: { id: string; type: string; title: string }, artifacts?: { id: string; type: string; title: string }[], relayUsed?: boolean, relayModel?: string | null, webSearchUsed?: boolean, webSearchQuery?: string, webSearchSources?: WebSearchSource[], wasFallback?: boolean, uiBlocks?: UiEnvelope | null, processDurationMs?: number, serverSteps?: ProcessStep[], uiErrors?: UiError[], uiDropped?: number, finalModelId?: string | null, finalModelName?: string | null, finalProviderId?: string | null, requestedModel?: string | null, servedBy?: string | null, failoverTier?: string | null, spliced?: boolean, outcome?: string, attemptCount?: number, memoryUsed?: MemoryUsedItem[], memoryNoneRelevant?: boolean, relayStatus?: string | null, projectSources?: ProjectSourceItem[]) => void
   handleUiProgress: (block: ProgressBlock) => void
   lastAutoRouteDecision: AutoRouteDecisionInfo | null
   setAutoRouteDecision: (decision: AutoRouteDecisionInfo | null) => void
@@ -403,6 +419,7 @@ interface AppState {
   pendingTurn: PendingTurnSnapshot | null
   setPendingTurn: (snapshot: PendingTurnSnapshot | null) => void
   clearPendingTurnState: () => void
+  schedulePendingTurnPoll: (requestId: string) => void
   reconcilePendingTurn: () => Promise<void>
 
   // ── Assistente proativo (F2) ─────────────────────────────────────────────
@@ -634,6 +651,7 @@ export const useStore = create<AppState>((set, get) => {
   },
   logout: () => {
     loadConversationSeq += 1
+    stopPendingTurnPolling()
     clearAllUserDrafts(get().user?.id)
     const cleanDraft = resetStreamDraftState()
     localStorage.removeItem('nexuslocal_token')
@@ -878,10 +896,22 @@ export const useStore = create<AppState>((set, get) => {
     })
     // Puxa a lista de artifacts da conversa em segundo plano
     get().loadActiveConversationArtifacts()
+    const activePending = get().pendingTurn
+    if (
+      activePending &&
+      activePending.conversationId === id &&
+      (activePending.status === 'streaming' || activePending.status === 'sending') &&
+      activePending.request?.request_id
+    ) {
+      get().schedulePendingTurnPoll(activePending.request.request_id)
+    } else if (!activePending || activePending.conversationId !== id) {
+      stopPendingTurnPolling()
+    }
   },
 
   startNewConversation: () => {
     loadConversationSeq += 1
+    stopPendingTurnPolling()
     const cleanDraft = resetStreamDraftState()
     set({
       ...cleanDraft,
@@ -953,8 +983,49 @@ export const useStore = create<AppState>((set, get) => {
     set({ pendingTurn: snapshot })
   },
   clearPendingTurnState: () => {
+    stopPendingTurnPolling()
     savePendingTurn(get().user?.id, null)
     set({ pendingTurn: null })
+  },
+  schedulePendingTurnPoll: (requestId: string) => {
+    if (typeof window === 'undefined' || !requestId) return
+    if (_pendingTurnPollReqId !== requestId) {
+      stopPendingTurnPolling()
+      _pendingTurnPollReqId = requestId
+      _pendingTurnPollAttempt = 0
+    }
+    if (_pendingTurnPollTimer !== null) return
+    if (_pendingTurnPollAttempt >= MAX_PENDING_TURN_POLL_ATTEMPTS) {
+      stopPendingTurnPolling()
+      return
+    }
+    const delay =
+      PENDING_TURN_BACKOFF_MS[Math.min(_pendingTurnPollAttempt, PENDING_TURN_BACKOFF_MS.length - 1)]
+    _pendingTurnPollAttempt += 1
+    _pendingTurnPollTimer = setTimeout(() => {
+      _pendingTurnPollTimer = null
+      const st = get()
+      const cur = st.pendingTurn
+      if (
+        !st.user?.id ||
+        !cur ||
+        cur.request?.request_id !== requestId ||
+        st.isStreaming ||
+        st.isGenerating
+      ) {
+        stopPendingTurnPolling()
+        return
+      }
+      if (
+        cur.conversationId &&
+        st.activeConversationId &&
+        st.activeConversationId !== cur.conversationId
+      ) {
+        stopPendingTurnPolling()
+        return
+      }
+      void st.reconcilePendingTurn()
+    }, delay)
   },
   reconcilePendingTurn: async () => {
     const uid = get().user?.id
@@ -966,10 +1037,14 @@ export const useStore = create<AppState>((set, get) => {
       const serverStatus = await api.getTurnStatus(snap.request.request_id)
       const outcome = reconcilePendingTurnWithServer(snap, serverStatus)
       if (outcome.action === 'completed_reload') {
+        stopPendingTurnPolling()
         savePendingTurn(uid, null)
         set({ pendingTurn: null, lastUserMessage: null })
         if (outcome.conversationId) {
-          await get().loadConversation(outcome.conversationId)
+          const activeId = get().activeConversationId
+          if (!activeId || activeId === outcome.conversationId) {
+            await get().loadConversation(outcome.conversationId)
+          }
           void get().loadConversations()
         }
         return
@@ -995,8 +1070,16 @@ export const useStore = create<AppState>((set, get) => {
       if (outcome.conversationId && !get().activeConversationId) {
         await get().loadConversation(outcome.conversationId)
       }
+      if (outcome.status === 'streaming') {
+        get().schedulePendingTurnPoll(snap.request.request_id)
+      } else {
+        stopPendingTurnPolling()
+      }
     } catch {
-      /* backend indisponível no boot — preserva snapshot local intacto */
+      /* backend indisponível no boot — preserva snapshot local e mantém retry se estava streaming */
+      if (snap.status === 'streaming') {
+        get().schedulePendingTurnPoll(snap.request.request_id)
+      }
     }
   },
 
@@ -1555,6 +1638,7 @@ export const useStore = create<AppState>((set, get) => {
   },
 
   beginStreamTurn: (turnId: string, conversationId: string | null) => {
+    stopPendingTurnPolling()
     streamBuffer.bindTurn(turnId)
     set({
       streamingContent: '',
@@ -1661,7 +1745,8 @@ export const useStore = create<AppState>((set, get) => {
     attemptCount?: number,
     memoryUsed?: MemoryUsedItem[],
     memoryNoneRelevant?: boolean,
-    relayStatus?: string | null
+    relayStatus?: string | null,
+    projectSources?: ProjectSourceItem[]
   ) => {
     flushPendingStreamTokens()
     const { streamingContent, selectedModelId, models, lastAutoRouteDecision, processSteps, processStartedAt, streamingUiBlocks } = get()
@@ -1751,6 +1836,7 @@ export const useStore = create<AppState>((set, get) => {
       relay_status: relayStatus ?? undefined,
       memory_used: memoryUsed ?? undefined,
       memory_none_relevant: memoryNoneRelevant ?? undefined,
+      project_sources: projectSources ?? undefined,
       turn_status: 'completed',
       web_search_used: webSearchUsed,
       web_search_query: webSearchQuery,
@@ -1776,6 +1862,7 @@ export const useStore = create<AppState>((set, get) => {
       artifacts: artifacts || (artifactMeta ? [artifactMeta] : []),
     }
     streamBuffer.resetTurn()
+    stopPendingTurnPolling()
     savePendingTurn(get().user?.id, null)
     set((s) => ({
       messages: s.messages.some((message) => message.id === messageId) ? s.messages : [...s.messages, msg],

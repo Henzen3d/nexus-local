@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react'
 import i18n from '../i18n'
+import { api } from '../api/client'
 import { useStore } from '../store/useStore'
 import { useShallow } from 'zustand/react/shallow'
 import { getTalk } from '../lib/talkLoop'
@@ -432,7 +433,8 @@ export function useChat() {
             msg.attempt_count,
             msg.memory_used,
             msg.memory_none_relevant,
-            msg.relay_status
+            msg.relay_status,
+            msg.project_sources
           )
           s.hideToast('failover-notice')
           s.loadConversations()
@@ -701,22 +703,31 @@ export function useChat() {
         // Nunca deixar a UI presa em "Fusion ativo" / streaming / isGenerating (mesmo antes do stream_start)
         const st = useStore.getState()
         const hadActiveTurn = st.fusionActive || st.isStreaming || st.isGenerating
-        const dropPartial = st.streamingContent || st.pendingTurn?.partialContent || ''
+        const prevPending = st.pendingTurn
+        const dropPartial = st.streamingContent || prevPending?.partialContent || ''
         st.discardStreamDraft()
         if (hadActiveTurn) {
-          if (st.pendingTurn) {
+          const wasAcked = prevPending?.status === 'streaming'
+          if (prevPending) {
             st.setPendingTurn({
-              ...st.pendingTurn,
-              status: 'incomplete',
+              ...prevPending,
+              status: wasAcked ? 'streaming' : 'incomplete',
               partialContent: dropPartial,
               updatedAt: Date.now(),
             })
+            if (wasAcked && prevPending.request?.request_id) {
+              st.schedulePendingTurnPoll(prevPending.request.request_id)
+            }
           }
           st.showToast(
-            i18n.t('chat.wsDroppedDuringStream', {
-              defaultValue: 'Conexão interrompida durante a resposta. Tente novamente.',
-            }),
-            'error'
+            wasAcked
+              ? i18n.t('chat.wsDroppedContinuingInBackground', {
+                  defaultValue: 'Conexão interrompida. Concluindo resposta em segundo plano...',
+                })
+              : i18n.t('chat.wsDroppedDuringStream', {
+                  defaultValue: 'Conexão interrompida durante a resposta. Verificando status...',
+                }),
+            wasAcked ? 'info' : 'error'
           )
         }
 
@@ -782,6 +793,7 @@ export function useChat() {
 
   const stopStream = useCallback(() => {
     clearWatchdog()
+    const stopTurnId = activeTurnIdRef.current
     isGeneratingRef.current = false
     clearTurnBinding()
     const s = useStore.getState()
@@ -791,17 +803,14 @@ export function useChat() {
     // uma resposta parcial para preservar.
     s.flushStreamDraft()
     const current = useStore.getState()
-    const stopTurnId = activeTurnIdRef.current
     const stopReqId = current.lastUserMessage?.request_id || current.pendingTurn?.request.request_id
 
-    // Interrompe imediatamente a geração no backend avisando parada e fechando o socket ativo;
-    // o handler de onclose reconecta automaticamente com estado limpo.
+    // Envia stop_turn explícito ao servidor sem derrubar o WebSocket compartilhado.
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       try {
         if (stopTurnId || stopReqId) {
           wsRef.current.send(JSON.stringify({ type: 'stop_turn', turn_id: stopTurnId, request_id: stopReqId }))
         }
-        wsRef.current.close()
       } catch {
         /* ignore */
       }
@@ -834,6 +843,19 @@ export function useChat() {
     } else {
       // Nenhum texto não-vazio gerado ainda — descarta rascunho completo via ação única
       current.discardStreamDraft()
+    }
+
+    if (stopReqId && typeof api.stopTurn === 'function') {
+      void api.stopTurn(stopReqId, stopTurnId).then((res) => {
+        if (res?.status === 'completed' && res.conversation_id) {
+          const st = useStore.getState()
+          st.clearPendingTurnState()
+          if (!st.activeConversationId || st.activeConversationId === res.conversation_id) {
+            void st.loadConversation(res.conversation_id)
+          }
+          void st.loadConversations()
+        }
+      }).catch(() => {})
     }
   }, [clearWatchdog, clearTurnBinding])
 

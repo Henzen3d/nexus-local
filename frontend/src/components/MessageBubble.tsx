@@ -1,6 +1,6 @@
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { User, Bot, Copy, Check, Zap, Sparkles, FileText, Globe, Image, FileCode, Download, Atom, ChevronRight, Brain, AlertCircle, RefreshCw, Volume2, Square, Loader2, Play, Trash2 } from 'lucide-react'
+import { User, Bot, Copy, Check, Zap, Sparkles, FileText, Globe, Image, FileCode, Download, Atom, ChevronRight, Brain, AlertCircle, RefreshCw, Volume2, Square, Loader2, Play, Trash2, MessageSquare, BookOpen } from 'lucide-react'
 import React, { useState, useRef, useEffect, useDeferredValue, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
@@ -326,6 +326,107 @@ function ModelBadge({
     >
       {cleanName}
     </span>
+  )
+}
+
+function ProjectSourcesAccordion({
+  messageId,
+  items,
+}: {
+  messageId: string
+  items: NonNullable<Message['project_sources']>
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const loadConversation = useStore((s) => s.loadConversation)
+  const activeProjectId = useStore((s) => s.activeProjectId)
+
+  if (!items.length) return null
+
+  return (
+    <div className="memory-used-block project-sources-block" data-message-id={messageId}>
+      <button
+        type="button"
+        className="memory-used-toggle project-sources-toggle"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+      >
+        <BookOpen size={12} aria-hidden="true" />
+        <span>
+          {t('projects.sourcesOfReply', {
+            count: items.length,
+            defaultValue: `Fontes desta resposta (${items.length})`,
+          })}
+        </span>
+        <ChevronRight size={12} className={`execution-chevron-mini${open ? ' is-open' : ''}`} aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div className="memory-used-panel project-sources-panel">
+          <ul className="memory-used-list">
+            {items.map((item) => {
+              const isChat = item.kind === 'chat'
+              return (
+                <li key={item.id} className="memory-used-item project-source-item">
+                  <div className="memory-used-item-meta">
+                    <span className="memory-scope-pill">
+                      {isChat ? <MessageSquare size={10} aria-hidden="true" /> : <FileText size={10} aria-hidden="true" />}{' '}
+                      {isChat
+                        ? t('projects.sourceChat', { defaultValue: 'Conversa' })
+                        : t('projects.sourceFile', { defaultValue: 'Arquivo' })}
+                    </span>
+                    <strong>{item.title}</strong>
+                    {!isChat && item.version_number && item.version_number > 1 && (
+                      <span className="memory-version-pill">v{item.version_number}</span>
+                    )}
+                    {!isChat && item.locator && (
+                      <span className="memory-version-pill">{item.locator}</span>
+                    )}
+                    {isChat && item.author_role && (
+                      <span className="memory-version-pill">
+                        {item.author_role === 'user'
+                          ? t('projects.authorUser', { defaultValue: 'Usuário' })
+                          : t('projects.authorAssistant', { defaultValue: 'Assistente' })}
+                      </span>
+                    )}
+                    {item.created_at && (
+                      <span>{new Date(parseUtc(item.created_at) ?? item.created_at).toLocaleDateString()}</span>
+                    )}
+                    {item.revision_removed && (
+                      <span className="memory-version-pill is-removed">
+                        {t('projects.revisionRemoved', { defaultValue: 'Revisão removida' })}
+                      </span>
+                    )}
+                    {isChat && item.conversation_id && (
+                      <button
+                        type="button"
+                        className="memory-used-link"
+                        onClick={() => void loadConversation(item.conversation_id!, item.message_id || null)}
+                      >
+                        {t('projects.openSourceMessage', { defaultValue: 'Abrir mensagem' })}
+                      </button>
+                    )}
+                    {!isChat && item.file_id && activeProjectId && !item.revision_removed && (
+                      <a
+                        className="memory-used-link"
+                        href={api.getProjectFileContentUrl(activeProjectId, item.file_id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {t('projects.openFileSource', { defaultValue: 'Abrir arquivo' })}
+                      </a>
+                    )}
+                  </div>
+                  {item.snippet && (
+                    <div className="memory-used-item-text">{item.snippet}</div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -773,6 +874,10 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
 
               {message.role === 'assistant' && message.web_search_sources && message.web_search_sources.length > 0 && (
                 <SourceShelf sources={message.web_search_sources} />
+              )}
+
+              {message.role === 'assistant' && message.project_sources && message.project_sources.length > 0 && (
+                <ProjectSourcesAccordion messageId={message.id} items={message.project_sources} />
               )}
 
               {message.role === 'assistant' && message.memory_used && message.memory_used.length > 0 && (

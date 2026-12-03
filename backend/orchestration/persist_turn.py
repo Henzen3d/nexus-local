@@ -168,8 +168,10 @@ async def save_assistant_message(
     *,
     message_id: str | None = None,
     memory_used_json: str | None = None,
+    project_sources_json: str | None = None,
     relay_status: str | None = None,
     turn_status: str | None = "completed",
+    commit: bool = True,
 ) -> str:
     """Persiste a mensagem do assistente e atualiza ``updated_at`` da conversa."""
     assistant_msg_id = message_id or str(uuid.uuid4())
@@ -177,9 +179,10 @@ async def save_assistant_message(
         await db.execute(
             """INSERT INTO messages (
                    id, conversation_id, role, content, model_id, provider,
-                   relay_used, relay_model, kind, memory_used_json, relay_status, turn_status
+                   relay_used, relay_model, kind, memory_used_json, project_sources_json,
+                   relay_status, turn_status
                )
-               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
             (
                 assistant_msg_id,
                 conversation_id,
@@ -190,21 +193,45 @@ async def save_assistant_message(
                 relay_model_id,
                 kind,
                 memory_used_json,
+                project_sources_json,
                 relay_status,
                 turn_status,
             ),
         )
     except Exception:
-        await db.execute(
-            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, relay_used, relay_model, kind)
-               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
-            (assistant_msg_id, conversation_id, full_response, model_id, provider_id, relay_used, relay_model_id, kind),
-        )
+        try:
+            await db.execute(
+                """INSERT INTO messages (
+                       id, conversation_id, role, content, model_id, provider,
+                       relay_used, relay_model, kind, memory_used_json, relay_status, turn_status
+                   )
+                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                (
+                    assistant_msg_id,
+                    conversation_id,
+                    full_response,
+                    model_id,
+                    provider_id,
+                    relay_used,
+                    relay_model_id,
+                    kind,
+                    memory_used_json,
+                    relay_status,
+                    turn_status,
+                ),
+            )
+        except Exception:
+            await db.execute(
+                """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, relay_used, relay_model, kind)
+                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                (assistant_msg_id, conversation_id, full_response, model_id, provider_id, relay_used, relay_model_id, kind),
+            )
     await db.execute(
         "UPDATE conversations SET updated_at = datetime('now'), model_id = ?, provider_id = ? WHERE id = ?",
         (model_id, provider_id, conversation_id),
     )
-    await db.commit()
+    if commit:
+        await db.commit()
     return assistant_msg_id
 
 
@@ -324,6 +351,9 @@ async def run_post_turn_indexing(
     active_project_id: str | None,
     user_message: str,
     full_response: str,
+    *,
+    user_message_id: str | None = None,
+    assistant_message_id: str | None = None,
 ) -> None:
     """Indexa o turno Q+A para RAG de sibling-chats e dispara síntese de memória."""
     if not active_project_id or not full_response:
@@ -333,9 +363,19 @@ async def run_post_turn_indexing(
         from backend.projects.indexer import index_chat_turn
         from backend.projects.memory_job import maybe_synthesize_project_memory
 
-        await index_chat_turn(
-            conversation_id, active_project_id, user_message, full_response
-        )
+        try:
+            await index_chat_turn(
+                conversation_id,
+                active_project_id,
+                user_message,
+                full_response,
+                user_message_id=user_message_id,
+                assistant_message_id=assistant_message_id,
+            )
+        except TypeError:
+            await index_chat_turn(
+                conversation_id, active_project_id, user_message, full_response
+            )
         await maybe_synthesize_project_memory(active_project_id)
     except Exception:
         logger.exception(

@@ -426,7 +426,7 @@ test.describe('PROJETOS - Paridade Completa Claude.ai (E2E)', () => {
     await page.waitForTimeout(1000)
     const onboardingBtn = page.locator('button:has-text("Entendi")')
     if (await onboardingBtn.isVisible().catch(() => false)) {
-      await onboardingBtn.click().catch(() => {})
+      await onboardingBtn.click().catch(() => { })
       await page.waitForTimeout(300)
     }
 
@@ -484,7 +484,7 @@ test.describe('PROJETOS - Paridade Completa Claude.ai (E2E)', () => {
     // Hover/focus no ícone info para validar o popup de breakdown
     const infoTrigger = page.locator('.claude-capacity-tooltip-trigger')
     await infoTrigger.focus()
-    await infoTrigger.hover().catch(() => {})
+    await infoTrigger.hover().catch(() => { })
     const tooltip = page.locator('.claude-capacity-tooltip-popup')
     await expect(tooltip).toBeVisible()
     await expect(tooltip).toContainText('Capacidade de Contexto do Projeto')
@@ -689,9 +689,9 @@ test.describe('PROJETOS - Paridade Completa Claude.ai (E2E)', () => {
     await expect(plusBtn).toBeVisible()
     await plusBtn.click()
 
-    const plusMenu = page.locator('.plus-menu-popover, .composer-tools-sheet')
+    const plusMenu = page.locator('.plus-menu-popover, .plus-mobile-menu, .composer-tools-sheet')
     await expect(plusMenu).toBeVisible()
-    await expect(plusMenu).toContainText(/Adicionar arquivos ou fotos|Add files/)
+    await expect(plusMenu).toContainText(/Adicionar aos arquivos do projeto|Add to project files|Anexar a esta mensagem|Attach to this message/)
     await expect(plusMenu).toContainText(/Melhorar prompt|Enhance/)
     await expect(plusMenu).toContainText(/Busca na web|Web search/)
 
@@ -710,6 +710,9 @@ test.describe('PROJETOS - Paridade Completa Claude.ai (E2E)', () => {
     const fileModal = page.locator('.claude-file-modal')
     await expect(fileModal).toBeVisible()
     await expect(fileModal.locator('.claude-file-modal-title')).toHaveText('manual_motores.pdf')
+    await expect(fileModal).toContainText(/Pronto|Ready/)
+    await expect(fileModal).toContainText(/Original/)
+    await expect(fileModal).toContainText(/Conteúdo lido|Read content/)
     await expect(fileModal.locator('.claude-file-text-content')).toContainText('Manual de Motores ESP32')
     await expect(fileModal.locator('a', { hasText: /Abrir original|Open original/ })).toBeVisible()
     await expect(fileModal.locator('a', { hasText: /Baixar|Download/ })).toBeVisible()

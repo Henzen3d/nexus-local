@@ -10,6 +10,7 @@ import {
   Camera,
   Image as ImageIcon,
   FolderOpen,
+  FolderPlus,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store/useStore'
@@ -20,6 +21,9 @@ interface PlusActionMenuProps {
   onOpenPhotoPicker?: () => void
   onOpenCameraPicker?: () => void
   onOpenLibrary?: () => void
+  onUploadToProject?: () => void
+  hasActiveProject?: boolean
+  contextMode?: 'chat' | 'project'
   onEnhance: () => void
   enhancing: boolean
   hasText: boolean
@@ -32,6 +36,9 @@ export function PlusActionMenu({
   onOpenPhotoPicker,
   onOpenCameraPicker,
   onOpenLibrary,
+  onUploadToProject,
+  hasActiveProject = false,
+  contextMode = 'chat',
   onEnhance,
   enhancing,
   hasText,
@@ -132,26 +139,59 @@ export function PlusActionMenu({
       role="menu"
       aria-label={t('chat.plusMenu', { defaultValue: 'Ações e ferramentas' })}
     >
-      {/* 1. Adicionar fotos e arquivos */}
+      {/* 1. Adicionar fotos e arquivos (ou ao projeto) */}
       <button
         type="button"
         className="plus-menu-item touch-target"
         onClick={handleFileClick}
         role="menuitem"
-        aria-label={t('chat.addFiles', { defaultValue: 'Adicionar fotos e arquivos' })}
+        aria-label={
+          contextMode === 'project'
+            ? t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })
+            : t('chat.attachToMessage', { defaultValue: 'Anexar a esta mensagem' })
+        }
       >
         <span className="plus-menu-item-icon">
           <Paperclip size={18} strokeWidth={1.8} />
         </span>
         <div className="plus-menu-item-content">
           <span className="plus-menu-item-label">
-            {t('chat.addFiles', { defaultValue: 'Adicionar fotos e arquivos' })}
+            {contextMode === 'project'
+              ? t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })
+              : t('chat.attachToMessage', { defaultValue: 'Anexar a esta mensagem' })}
           </span>
           <span className="plus-menu-item-sub">
-            {t('chat.addFilesSub', { defaultValue: 'Enviar do computador' })}
+            {contextMode === 'project'
+              ? t('projects.addToProjectFilesSub', { defaultValue: 'Envia para o acervo deste projeto' })
+              : t('chat.attachToMessageSub', { defaultValue: 'Válido apenas nesta conversa' })}
           </span>
         </div>
       </button>
+
+      {contextMode !== 'project' && hasActiveProject && onUploadToProject && (
+        <button
+          type="button"
+          className="plus-menu-item touch-target"
+          onClick={() => {
+            setOpen(false)
+            onUploadToProject()
+          }}
+          role="menuitem"
+          aria-label={t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+        >
+          <span className="plus-menu-item-icon">
+            <FolderPlus size={18} strokeWidth={1.8} />
+          </span>
+          <div className="plus-menu-item-content">
+            <span className="plus-menu-item-label">
+              {t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+            </span>
+            <span className="plus-menu-item-sub">
+              {t('projects.makeAvailableInProjectSub', { defaultValue: 'Adiciona aos arquivos do projeto ativo' })}
+            </span>
+          </div>
+        </button>
+      )}
 
       {/* 2. Adicionar da biblioteca */}
       <button
@@ -198,8 +238,8 @@ export function PlusActionMenu({
             {!enhancerReady
               ? t('chat.enhanceNotConfigured', { defaultValue: 'Não configurado' })
               : !hasText
-              ? t('chat.enhanceDisabledEmpty', { defaultValue: 'Digite algo primeiro' })
-              : t('chat.enhanceDesc', { defaultValue: 'Reescreve e enriquece sua mensagem' })}
+                ? t('chat.enhanceDisabledEmpty', { defaultValue: 'Digite algo primeiro' })
+                : t('chat.enhanceDesc', { defaultValue: 'Reescreve e enriquece sua mensagem' })}
           </span>
         </div>
       </button>
@@ -314,21 +354,47 @@ export function PlusActionMenu({
           </span>
         </button>
 
-        {/* 3. Arquivos */}
+        {/* 3. Arquivos / destino explícito */}
         <button
           type="button"
           className="plus-mobile-item touch-target"
           onClick={handleFileClick}
           role="menuitem"
-          aria-label={t('chat.files', { defaultValue: 'Arquivos' })}
+          aria-label={
+            contextMode === 'project'
+              ? t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })
+              : t('chat.attachToMessage', { defaultValue: 'Anexar a esta mensagem' })
+          }
         >
           <div className="plus-mobile-item-icon-badge">
             <Paperclip size={19} strokeWidth={1.9} />
           </div>
           <span className="plus-mobile-item-label">
-            {t('chat.files', { defaultValue: 'Arquivos' })}
+            {contextMode === 'project'
+              ? t('projects.addToProjectFiles', { defaultValue: 'Adicionar aos arquivos do projeto' })
+              : t('chat.attachToMessage', { defaultValue: 'Anexar a esta mensagem' })}
           </span>
         </button>
+
+        {contextMode !== 'project' && hasActiveProject && onUploadToProject && (
+          <button
+            type="button"
+            className="plus-mobile-item touch-target"
+            onClick={() => {
+              setOpen(false)
+              onUploadToProject()
+            }}
+            role="menuitem"
+            aria-label={t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+          >
+            <div className="plus-mobile-item-icon-badge">
+              <FolderPlus size={19} strokeWidth={1.9} />
+            </div>
+            <span className="plus-mobile-item-label">
+              {t('projects.makeAvailableInProject', { defaultValue: 'Disponibilizar no projeto' })}
+            </span>
+          </button>
+        )}
 
         {/* 4. Biblioteca */}
         <button
@@ -356,9 +422,8 @@ export function PlusActionMenu({
           aria-label={t('chat.webSearch', { defaultValue: 'Busca na web' })}
         >
           <div
-            className={`plus-mobile-item-icon-badge ${
-              webSearchActive ? 'active-web' : ''
-            }`}
+            className={`plus-mobile-item-icon-badge ${webSearchActive ? 'active-web' : ''
+              }`}
           >
             <Globe size={19} strokeWidth={1.9} />
           </div>
@@ -383,9 +448,8 @@ export function PlusActionMenu({
             aria-label={t('chat.fusionMode', { defaultValue: 'Modo Fusion' })}
           >
             <div
-              className={`plus-mobile-item-icon-badge ${
-                fusionMode ? 'active-fusion' : ''
-              }`}
+              className={`plus-mobile-item-icon-badge ${fusionMode ? 'active-fusion' : ''
+                }`}
             >
               <Dna size={19} strokeWidth={1.9} />
             </div>

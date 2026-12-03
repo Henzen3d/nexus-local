@@ -90,6 +90,19 @@ export const api = {
     fetchJSON<import('../types').TurnStatusResponse>(
       `/conversations/turn-status?request_id=${encodeURIComponent(requestId)}`
     ),
+  stopTurn: (requestId: string, turnId?: string | null) =>
+    fetchJSON<{
+      ok: boolean
+      found?: boolean
+      request_id?: string
+      status: string
+      conversation_id?: string | null
+      assistant_message_id?: string | null
+      partial_content?: string
+    }>('/conversations/turn-stop', {
+      method: 'POST',
+      body: JSON.stringify({ request_id: requestId, ...(turnId ? { turn_id: turnId } : {}) }),
+    }),
   favoriteConversation: (id: string) =>
     fetchJSON<{ ok: boolean; is_favorite: boolean }>(`/conversations/${id}/favorite`, {
       method: 'PATCH',
@@ -570,11 +583,12 @@ export const api = {
     fetchJSON<import('../types').ProjectCapacity>(
       `/projects/${id}/capacity${limit ? `?limit=${limit}` : ''}`
     ),
-  listProjectFiles: (id: string) =>
-    fetchJSON<import('../types').ProjectFile[]>(`/projects/${id}/files`),
-  uploadProjectFile: (projectId: string, file: File) => {
+  listProjectFiles: (id: string, includeText = false) =>
+    fetchJSON<import('../types').ProjectFile[]>(`/projects/${id}/files${includeText ? '?include_text=true' : ''}`),
+  uploadProjectFile: (projectId: string, file: File, conflictMode: 'revision' | 'keep_both' | 'reject' = 'revision') => {
     const formData = new FormData()
     formData.append('file', file)
+    formData.append('conflict_mode', conflictMode)
     const token = localStorage.getItem('nexuslocal_token')
     const headers: HeadersInit = {}
     if (token) headers['Authorization'] = `Bearer ${token}`
@@ -591,14 +605,41 @@ export const api = {
       return res.json() as Promise<import('../types').ProjectFile>
     })
   },
+  promoteAttachmentToProject: (projectId: string, attachmentId: string, conflictMode: 'revision' | 'keep_both' | 'reject' = 'revision') =>
+    fetchJSON<import('../types').ProjectFile>(`/projects/${projectId}/files/from-attachment`, {
+      method: 'POST',
+      body: JSON.stringify({ attachment_id: attachmentId, conflict_mode: conflictMode }),
+    }),
+  reindexProjectFile: (projectId: string, fileId: string, versionId?: string) =>
+    fetchJSON<{ ok: boolean; chunks?: number; error?: string }>(
+      `/projects/${projectId}/files/${fileId}/reindex${versionId ? `?version_id=${encodeURIComponent(versionId)}` : ''}`,
+      { method: 'POST' },
+    ),
+  retryFailedProjectFiles: (projectId: string) =>
+    fetchJSON<{ ok: boolean; retried: number }>(`/projects/${projectId}/files/retry-failed`, { method: 'POST' }),
   deleteProjectFile: (projectId: string, fileId: string) =>
     fetchJSON<{ ok: boolean }>(`/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }),
-  getProjectFileContentUrl: (projectId: string, fileId: string) => {
+  getProjectFileContentUrl: (projectId: string, fileId: string, download = false) => {
     const token = typeof window !== 'undefined' ? localStorage.getItem('nexuslocal_token') : null
-    return `/api/projects/${projectId}/files/${fileId}/content${token ? `?token=${encodeURIComponent(token)}` : ''}`
+    const params = new URLSearchParams()
+    if (token) params.set('token', token)
+    if (download) params.set('download', '1')
+    const qs = params.toString()
+    return `/api/projects/${projectId}/files/${fileId}/content${qs ? `?${qs}` : ''}`
   },
   getProjectFileDetails: (projectId: string, fileId: string) =>
     fetchJSON<import('../types').ProjectFile>(`/projects/${projectId}/files/${fileId}/details`),
+  getSupportedProjectFormats: () =>
+    fetchJSON<{ max_file_size_bytes: number; max_file_size_mb: number; formats: Array<{ ext: string; label: string; reading_mode: string }> }>(
+      '/projects/supported-formats',
+    ),
+  getProjectDiagnostics: (projectId: string) =>
+    fetchJSON<import('../types').ProjectDiagnostics>(`/projects/${projectId}/diagnostics`),
+  repairProjectIndex: (projectId: string, resynthesize = true) =>
+    fetchJSON<{ ok: boolean; removed_stale: number; indexed_turns: number; skipped_existing: number }>(
+      `/projects/${projectId}/repair-index?resynthesize=${resynthesize ? 'true' : 'false'}`,
+      { method: 'POST' },
+    ),
   listProjectChats: (id: string) =>
     fetchJSON<import('../types').ProjectChat[]>(`/projects/${id}/chats`),
   createProjectChat: (projectId: string, data?: { title?: string; model_id?: string; provider_id?: string }) =>

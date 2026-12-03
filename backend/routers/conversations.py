@@ -4,6 +4,7 @@ import time
 from typing import Optional
 import aiosqlite
 from fastapi import APIRouter, HTTPException, Depends, Query
+from pydantic import BaseModel, Field
 from backend.database import (
     get_db,
     get_chat_turn_state,
@@ -181,13 +182,18 @@ async def get_turn_status(
         status_val = state.get("status") or "accepted"
         asst_id = state.get("assistant_message_id")
         conv_id = state.get("conversation_id")
-        if status_val != "completed" and asst_id and conv_id:
+        if status_val != "completed" and conv_id:
+            candidate_id = asst_id
+            if not candidate_id:
+                from backend.orchestration.persist_turn import chat_request_message_id
+                candidate_id = chat_request_message_id(current_user["id"], request_id, "assistant")
             async with db.execute(
                 "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
-                (asst_id, conv_id),
+                (candidate_id, conv_id),
             ) as cur:
                 if await cur.fetchone():
                     status_val = "completed"
+                    asst_id = candidate_id
 
         return {
             "found": True,
@@ -205,6 +211,25 @@ async def get_turn_status(
         }
     finally:
         await db.close()
+
+
+class TurnStopIn(BaseModel):
+    request_id: str = Field(..., min_length=1, max_length=128)
+    turn_id: Optional[str] = Field(default=None, max_length=128)
+
+
+@router.post("/turn-stop")
+async def stop_turn_endpoint(
+    body: TurnStopIn,
+    current_user: dict = Depends(get_current_user),
+):
+    """Cancela explicitamente um turno em andamento validando dono e corrida com conclusão."""
+    from backend.orchestration.turn_runner import turn_runner
+    return await turn_runner.stop_turn(
+        current_user["id"],
+        request_id=body.request_id.strip(),
+        turn_id=body.turn_id.strip() if body.turn_id else None,
+    )
 
 
 @router.get("/{conversation_id}")
@@ -229,7 +254,7 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
                 """SELECT m.id, m.role, m.content, m.model_id, m.created_at, mod.display_name, p.name, m.provider, m.relay_used, m.relay_model,
                           m.web_search_used, m.web_search_query, m.web_search_sources, m.process_steps,
                           COALESCE(m.kind, 'normal'), m.proactive_insight_id, m.fusion_metadata, m.process_duration_ms,
-                          m.memory_used_json, m.relay_status, m.turn_status
+                          m.memory_used_json, m.relay_status, m.turn_status, m.project_sources_json
                    FROM messages m
                    LEFT JOIN models mod ON m.model_id = mod.id
                    LEFT JOIN providers p ON mod.provider_id = p.id
@@ -239,18 +264,33 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
             ) as cur:
                 messages = await cur.fetchall()
         except Exception:
-            async with db.execute(
-                """SELECT m.id, m.role, m.content, m.model_id, m.created_at, mod.display_name, p.name, m.provider, m.relay_used, m.relay_model,
-                          m.web_search_used, m.web_search_query, m.web_search_sources, m.process_steps,
-                          COALESCE(m.kind, 'normal'), m.proactive_insight_id, m.fusion_metadata, m.process_duration_ms
-                   FROM messages m
-                   LEFT JOIN models mod ON m.model_id = mod.id
-                   LEFT JOIN providers p ON mod.provider_id = p.id
-                   WHERE m.conversation_id = ?
-                   ORDER BY m.created_at ASC""",
-                (conversation_id,),
-            ) as cur:
-                messages = await cur.fetchall()
+            try:
+                async with db.execute(
+                    """SELECT m.id, m.role, m.content, m.model_id, m.created_at, mod.display_name, p.name, m.provider, m.relay_used, m.relay_model,
+                              m.web_search_used, m.web_search_query, m.web_search_sources, m.process_steps,
+                              COALESCE(m.kind, 'normal'), m.proactive_insight_id, m.fusion_metadata, m.process_duration_ms,
+                              m.memory_used_json, m.relay_status, m.turn_status
+                       FROM messages m
+                       LEFT JOIN models mod ON m.model_id = mod.id
+                       LEFT JOIN providers p ON mod.provider_id = p.id
+                       WHERE m.conversation_id = ?
+                       ORDER BY m.created_at ASC""",
+                    (conversation_id,),
+                ) as cur:
+                    messages = await cur.fetchall()
+            except Exception:
+                async with db.execute(
+                    """SELECT m.id, m.role, m.content, m.model_id, m.created_at, mod.display_name, p.name, m.provider, m.relay_used, m.relay_model,
+                              m.web_search_used, m.web_search_query, m.web_search_sources, m.process_steps,
+                              COALESCE(m.kind, 'normal'), m.proactive_insight_id, m.fusion_metadata, m.process_duration_ms
+                       FROM messages m
+                       LEFT JOIN models mod ON m.model_id = mod.id
+                       LEFT JOIN providers p ON mod.provider_id = p.id
+                       WHERE m.conversation_id = ?
+                       ORDER BY m.created_at ASC""",
+                    (conversation_id,),
+                ) as cur:
+                    messages = await cur.fetchall()
 
         # Insights proativos das bolhas desta conversa (F2.6.3 / F3.3.2) — só do dono.
         # Inclui a 1ª mensagem de um chat iniciado por "Me conta aqui" (insight de outra conversa).
@@ -369,6 +409,41 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
                         src["index"] = idx
 
             mem_used_val = _loads(m[18]) if len(m) > 18 else None
+            proj_sources_raw = _loads(m[21]) if len(m) > 21 else None
+            proj_sources_val = None
+            if isinstance(proj_sources_raw, list):
+                validated_sources = []
+                conv_project_id = conv[9] if len(conv) > 9 else None
+                for src in proj_sources_raw:
+                    if not isinstance(src, dict):
+                        continue
+                    src_copy = dict(src)
+                    if src_copy.get("kind") == "chat" and src_copy.get("conversation_id"):
+                        async with db.execute(
+                            "SELECT user_id, project_id FROM conversations WHERE id = ?",
+                            (src_copy["conversation_id"],),
+                        ) as c_cur:
+                            c_row = await c_cur.fetchone()
+                        if not c_row or c_row[0] != current_user["id"] or (conv_project_id and c_row[1] != conv_project_id):
+                            continue
+                    elif src_copy.get("kind") == "file" and src_copy.get("file_id"):
+                        async with db.execute(
+                            "SELECT active_version_id FROM project_files WHERE id = ?",
+                            (src_copy["file_id"],),
+                        ) as f_cur:
+                            f_row = await f_cur.fetchone()
+                        if not f_row:
+                            src_copy["revision_removed"] = True
+                        elif src_copy.get("version_id") and f_row[0] and f_row[0] != src_copy["version_id"]:
+                            async with db.execute(
+                                "SELECT 1 FROM project_file_versions WHERE id = ?",
+                                (src_copy["version_id"],),
+                            ) as v_cur:
+                                if not await v_cur.fetchone():
+                                    src_copy["revision_removed"] = True
+                    validated_sources.append(src_copy)
+                proj_sources_val = validated_sources
+
             item = {
                 "id": m[0],
                 "role": msg_role,
@@ -385,6 +460,7 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
                 "relay_status": m[19] if len(m) > 19 else None,
                 "turn_status": m[20] if len(m) > 20 else None,
                 "memory_used": mem_used_val if isinstance(mem_used_val, list) else None,
+                "project_sources": proj_sources_val,
                 "artifacts": msg_artifacts.get(m[0], []),
                 "attachments": msg_attachments.get(m[0], []),
                 "ui_blocks": msg_ui_blocks.get(m[0]),
@@ -470,12 +546,13 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
 async def update_conversation(conversation_id: str, body: ConversationUpdate, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
-        async with db.execute("SELECT user_id FROM conversations WHERE id = ?", (conversation_id,)) as cur:
+        async with db.execute("SELECT user_id, project_id FROM conversations WHERE id = ?", (conversation_id,)) as cur:
             row = await cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Conversa não encontrada.")
         if row[0] != current_user["id"]:
             raise HTTPException(status_code=403, detail="Acesso não autorizado.")
+        old_project_id = row[1]
 
         fields = body.model_dump(exclude_unset=True)
 
@@ -505,6 +582,21 @@ async def update_conversation(conversation_id: str, body: ConversationUpdate, cu
                 "UPDATE conversations SET project_id = ?, updated_at = datetime('now') WHERE id = ?",
                 (pid, conversation_id),
             )
+            if old_project_id != pid:
+                from backend.projects.memory_job import invalidate_project_derived_state
+                from backend.orchestration.background_jobs import invalidate_jobs
+                await invalidate_project_derived_state(
+                    db,
+                    old_project_id,
+                    conversation_id=conversation_id,
+                    new_project_id=pid,
+                )
+                await invalidate_jobs(
+                    db,
+                    conversation_id=conversation_id,
+                    reason_code="conversation_project_changed",
+                    commit=False,
+                )
         await db.commit()
         return {
             "ok": True,
@@ -519,14 +611,37 @@ async def update_conversation(conversation_id: str, body: ConversationUpdate, cu
 async def delete_conversation(conversation_id: str, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
-        async with db.execute("SELECT user_id FROM conversations WHERE id = ?", (conversation_id,)) as cur:
+        async with db.execute("SELECT user_id, project_id FROM conversations WHERE id = ?", (conversation_id,)) as cur:
             row = await cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Conversa não encontrada.")
         if row[0] != current_user["id"]:
             raise HTTPException(status_code=403, detail="Acesso não autorizado.")
+        old_project_id = row[1]
 
+        from backend.orchestration.background_jobs import invalidate_jobs
+        await invalidate_jobs(
+            db,
+            conversation_id=conversation_id,
+            reason_code="conversation_deleted",
+            commit=False,
+        )
+        try:
+            await db.execute(
+                "DELETE FROM chat_turn_state WHERE conversation_id = ? AND user_id = ?",
+                (conversation_id, current_user["id"]),
+            )
+        except Exception:
+            pass
         await db.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,))
+        if old_project_id:
+            from backend.projects.memory_job import invalidate_project_derived_state
+            await invalidate_project_derived_state(
+                db,
+                old_project_id,
+                conversation_id=conversation_id,
+                new_project_id=None,
+            )
         await db.commit()
         return {"ok": True}
     finally:

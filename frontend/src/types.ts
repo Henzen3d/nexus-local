@@ -85,6 +85,25 @@ export interface MemoryUsedItem {
   version?: number
 }
 
+export interface ProjectSourceItem {
+  id: string
+  kind: 'chat' | 'file'
+  title: string
+  snippet?: string
+  conversation_id?: string | null
+  conversation_title?: string | null
+  message_id?: string | null
+  author_role?: 'user' | 'assistant' | string | null
+  created_at?: string | null
+  file_id?: string | null
+  filename?: string | null
+  version_id?: string | null
+  version_number?: number | null
+  locator?: string | null
+  mode?: 'full' | 'rag' | 'listing' | 'fallback' | string | null
+  revision_removed?: boolean
+}
+
 export interface PendingTurnInfo {
   request_id: string
   conversation_id?: string | null
@@ -137,6 +156,7 @@ export interface Message {
   relay_status?: string | null
   memory_used?: MemoryUsedItem[] | null
   memory_none_relevant?: boolean
+  project_sources?: ProjectSourceItem[] | null
   turn_status?: string | null
   web_search_used?: boolean
   web_search_query?: string
@@ -939,6 +959,33 @@ export interface ProjectCapacity {
   }>
 }
 
+export interface ProjectFileCoverage {
+  status?: 'complete' | 'partial' | 'none' | 'error' | string
+  total_pages?: number
+  read_pages?: number[]
+  omitted_pages?: number[]
+  ocr_pages?: number[]
+  total_rows?: number
+  indexed_rows?: number
+  preview_rows?: number
+  omitted_rows?: string | null
+  table_count?: number
+  paragraph_count?: number
+  summary?: string | null
+}
+
+export interface ProjectFileVersion {
+  id: string
+  version_number: number
+  file_hash?: string | null
+  size_bytes?: number
+  extractor_version?: string | null
+  status: string
+  error_message?: string | null
+  created_at?: string | null
+  activated_at?: string | null
+}
+
 export interface ProjectFile {
   id: string
   filename: string
@@ -953,6 +1000,39 @@ export interface ProjectFile {
   indexed_at?: string | null
   created_at?: string
   extracted_text?: string | null
+  original_available?: boolean
+  extraction_status?: 'complete' | 'partial' | 'none' | 'error' | string
+  extraction_coverage?: ProjectFileCoverage | null
+  search_capability?: 'semantic_and_lexical' | 'lexical_only' | 'unavailable' | string
+  version_number?: number
+  active_version_id?: string | null
+  extractor_version?: string | null
+  versions?: ProjectFileVersion[]
+}
+
+export interface ProjectDiagnostics {
+  project_id: string
+  conversations_count: number
+  eligible_turns_count: number
+  indexed_turns_count: number
+  coverage_percent: number
+  files_count: number
+  files_ready_count: number
+  files_partial_count: number
+  files_error_count: number
+  pending_jobs_count: number
+  status: 'healthy' | 'lagging_index' | 'budget_trim' | 'low_relevance' | 'empty' | string
+  last_retrieval?: {
+    search_mode?: string
+    candidates_found?: number
+    selected_count?: number
+    sent_count?: number
+    file_candidates_found?: number
+    file_sent_count?: number
+    trim_reasons?: string[]
+    latency_ms?: number
+    created_at?: string
+  } | null
 }
 
 export interface ProjectChat {
@@ -1118,6 +1198,7 @@ export interface StreamEndSuccessMessage {
   relay_status?: string | null
   memory_used?: MemoryUsedItem[]
   memory_none_relevant?: boolean
+  project_sources?: ProjectSourceItem[]
   turn_status?: string | null
   web_search_used?: boolean
   web_search_query?: string

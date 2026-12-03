@@ -118,3 +118,48 @@ test('reconcilePendingTurnWithServer recarrega quando turno concluiu no servidor
   clearAllUserDrafts('u1', st)
   assert.equal(loadPendingTurn('u1', st), null)
 })
+
+test('reconcilePendingTurnWithServer mapeia accepted/streaming para status streaming ate concluir', () => {
+  const snap: PendingTurnSnapshot = {
+    request: makeReq({ conversation_id: 'conv-bg' }),
+    conversationId: 'conv-bg',
+    projectId: null,
+    status: 'streaming',
+    partialContent: '',
+    updatedAt: Date.now(),
+  }
+
+  const stillAccepted = reconcilePendingTurnWithServer(snap, {
+    found: true,
+    request_id: 'turn-req-123',
+    status: 'accepted',
+    conversation_id: 'conv-bg',
+    partial_content: '',
+  })
+  assert.equal(stillAccepted.action, 'show_incomplete')
+  assert.equal(stillAccepted.status, 'streaming')
+
+  const streaming = reconcilePendingTurnWithServer(snap, {
+    found: true,
+    request_id: 'turn-req-123',
+    status: 'streaming',
+    conversation_id: 'conv-bg',
+    partial_content: 'Trecho em progresso',
+  })
+  assert.equal(streaming.action, 'show_incomplete')
+  assert.equal(streaming.status, 'streaming')
+  assert.equal(streaming.partialContent, 'Trecho em progresso')
+
+  const done = reconcilePendingTurnWithServer(
+    { ...snap, status: 'streaming', partialContent: streaming.partialContent },
+    {
+      found: true,
+      request_id: 'turn-req-123',
+      status: 'completed',
+      conversation_id: 'conv-bg',
+      partial_content: 'Trecho em progresso completo',
+    },
+  )
+  assert.equal(done.action, 'completed_reload')
+  assert.equal(done.conversationId, 'conv-bg')
+})
