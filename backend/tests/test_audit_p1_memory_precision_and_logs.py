@@ -111,6 +111,19 @@ async def test_memory_precision_excludes_40_distractors(mem_precision_db):
     assert "tabelas" not in empty_block
 
 
+@pytest.mark.asyncio
+async def test_manual_profile_alone_does_not_show_empty_memory_hint(mem_precision_db):
+    _, conv_id = mem_precision_db
+    await db_mod.upsert_user_profile("u1", display_name="Lia")
+    ctx = RequestContext(user_id="u1", conversation_id=conv_id)
+    block, _ = await ctx_mod.build_memory_context(
+        {"id": "u1"}, conv_id, "Olá", True, "openrouter", "m1", request_context=ctx
+    )
+    assert "Nome preferido: Lia" in block
+    assert ctx.get_memo("memory_used") == []
+    assert ctx.get_memo("memory_none_relevant") is False
+
+
 def test_memory_used_persisted_on_message_and_stream_end_and_get_conv(mem_precision_db):
     import asyncio
     path, conv_id = mem_precision_db

@@ -1203,7 +1203,7 @@
     "scopeProject": "프로젝트: {{name}}",
     "scopeProjectShort": "프로젝트",
     "scopeUnknown": "출처 불확실",
-    "usedSummary": "사용된 메모리 ({{count}})",
+    "usedSummary": "문맥에 포함된 메모리 ({{count}})",
     "viewOriginConv": "원본 보기"
   },
   "proactive": {

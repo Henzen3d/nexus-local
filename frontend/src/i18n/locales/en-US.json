@@ -1112,7 +1112,7 @@
     "scopeProject": "Project: {{name}}",
     "scopeProjectShort": "Project",
     "scopeUnknown": "Uncertain origin",
-    "usedSummary": "Memory used ({{count}})",
+    "usedSummary": "Memories in context ({{count}})",
     "viewOriginConv": "View source"
   },
   "autoRouter": {

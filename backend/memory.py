@@ -1627,7 +1627,7 @@ def sanitize_memory_for_external(
     user_message: str,
 ) -> tuple[list[dict], dict | None]:
     """Remove PII sensível para provedores externos a menos que a pergunta exija explicitamente."""
-    asks_family = bool(_RE_FAMILY_WORD.search(user_message or ""))
+    asks_family = has_family_word(user_message or "")
     asks_age = bool(_RE_USER_SELF_AGE.search(user_message or ""))
 
     sanitized_profile = dict(profile) if profile else None
@@ -1640,7 +1640,7 @@ def sanitize_memory_for_external(
     for f in facts or []:
         cat = f.get("category", "")
         # Se não perguntou sobre família, omite fatos de família
-        if cat == "family" and not asks_family:
+        if not asks_family and (cat == "family" or _is_family_key(f.get("fact_key"))):
             continue
         # Se for identidade, omite menções a pseudônimos, casamento e nascimento se a pergunta não for sobre isso
         if cat == "identity" and not (asks_family or asks_age):
@@ -1753,7 +1753,7 @@ def build_memory_block_with_meta(
             "(2) Família = outras pessoas; NUNCA diga que a idade/escola de um filho é do usuário. "
             "(3) Se perguntarem a idade do usuário e só houver idade de familiar, diga que não sabe "
             "a idade do usuário (ou peça confirmação), sem inventar. "
-            "(4) NÃO-INVASÃO EM FATOS: Preferências, opiniões políticas, filosóficas ou ideológicas do usuário "
+            "(4) NÃO-INVASÃO EM FATOS: Opiniões políticas, filosóficas ou ideológicas do usuário "
             "servem APENAS para contextualizar quando o usuário solicitar expressamente análises de tom, conselhos "
             "ou visões opinativas. NUNCA injete posicionamentos ideológicos, críticas estatais ou sermões em perguntas "
             "factuais, noticiosas, de dados públicos ou técnicas. Fatos devem ser respondidos com neutralidade estrita.\n"

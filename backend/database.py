@@ -3648,6 +3648,10 @@ async def get_relevant_memory(
     import re
     from datetime import datetime
 
+    search_text = (query_text or "").strip()
+    if recent_context and is_continuation_or_elliptical_query(search_text):
+        search_text = f"{search_text} {recent_context.strip()[:1200]}".strip()
+
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA busy_timeout = 10000;")
         db.row_factory = aiosqlite.Row
@@ -3710,9 +3714,9 @@ async def get_relevant_memory(
 
         # 1. Consulta FTS5 para pontuação textual BM25
         bm25_scores: dict[int, float] = {}
-        if query_text and query_text.strip():
-            tokens = re.findall(r"\b[\w-]+\b", query_text)
-            clean_tokens = [t.replace("-", "") for t in tokens if len(t) >= 2][:10]
+        if search_text:
+            tokens = re.findall(r"\b[\w-]+\b", search_text)
+            clean_tokens = [t.replace("-", "") for t in tokens if len(t) >= 2 and t.lower() not in _PT_STOPWORDS][:10]
             if clean_tokens:
                 fts_query = " OR ".join(f'"{c}"' for c in clean_tokens if c)
                 try:
@@ -3748,28 +3752,22 @@ async def get_relevant_memory(
     except Exception:
         pass
 
-    clean_q = (query_text or "").strip()
-    if clean_q and _HAS_NUMPY:
+    if search_text and _HAS_NUMPY:
         if request_context and hasattr(request_context, "get_embedding"):
-            query_blob = await request_context.get_embedding(clean_q)
+            query_blob = await request_context.get_embedding(search_text)
         elif _embed_text:
             loop = asyncio.get_event_loop()
             try:
-                query_blob = await loop.run_in_executor(None, _embed_text, clean_q[:2000])
+                query_blob = await loop.run_in_executor(None, _embed_text, search_text[:2000])
             except Exception:
                 query_blob = None
 
     now = datetime.utcnow()
-    clean_q_eff = clean_q
-    is_elliptical = is_continuation_or_elliptical_query(clean_q)
-    if is_elliptical and recent_context and recent_context.strip():
-        clean_q_eff = f"{clean_q} {recent_context.strip()}"
-    q_tokens = _normalize_search_tokens(clean_q_eff)
+    q_tokens = _normalize_search_tokens(search_text)
 
     if unpinned:
         qvec = _blob_to_embedding(query_blob) if (query_blob is not None and _blob_to_embedding) else None
         scored = []
-        recent_candidates = []
         for r in unpinned:
             # Similaridade vetorial
             sim = 0.0
@@ -3803,13 +3801,7 @@ async def get_relevant_memory(
             else:
                 recency = 0.5
 
-            if is_elliptical:
-                # Para perguntas elípticas/"continue", mantém candidatos recentes priorizando trabalho/projeto/preferências
-                cat = (r.get("category") or "").lower()
-                cat_boost = 0.25 if cat in ("project", "tech", "professional", "preference") else 0.0
-                recent_candidates.append((recency + cat_boost, int(rowid_val or 0), r))
-
-            if clean_q:
+            if search_text:
                 if qvec is not None:
                     if bm_score <= 0.0 and sim < 0.42:
                         continue
@@ -3825,17 +3817,6 @@ async def get_relevant_memory(
 
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
         ranked = [r for _, _rid, r in scored]
-        if is_elliptical and recent_candidates:
-            recent_candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
-            fill_cap = min(4, max(1, intent_budget or 4))
-            seen_ranked = {r.get("id") for r in ranked}
-            for _, _rid, rc in recent_candidates:
-                if len(ranked) >= fill_cap:
-                    break
-                rc_id = rc.get("id")
-                if rc_id not in seen_ranked:
-                    seen_ranked.add(rc_id)
-                    ranked.append(rc)
     else:
         ranked = []
 

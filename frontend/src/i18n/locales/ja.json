@@ -1203,7 +1203,7 @@
     "scopeProject": "プロジェクト: {{name}}",
     "scopeProjectShort": "プロジェクト",
     "scopeUnknown": "由来不明",
-    "usedSummary": "使用したメモリ ({{count}})",
+    "usedSummary": "コンテキスト内のメモリ ({{count}})",
     "viewOriginConv": "元の会話を表示"
   },
   "proactive": {

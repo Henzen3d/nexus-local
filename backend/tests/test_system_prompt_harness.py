@@ -121,15 +121,16 @@ def test_build_composed_system_prompt_layers():
 def test_sanitize_memory_for_external_general_query():
     """Em perguntas técnicas gerais, dados sensíveis de familiares e nascimento são suprimidos."""
     facts = [
-        {"category": "identity", "fact": "Osmar Gonçalves, nascido em 28/08/1980"},
-        {"category": "family", "fact": "Vera Lúcia: esposa, contadora"},
+        {"category": "identity", "fact": "Carlos Mendes, nascido em 14/05/1988"},
+        {"category": "personal", "fact_key": "family.child_school", "fact": "Escola do filho"},
+        {"category": "family", "fact": "Marina Souza: esposa, contadora"},
         {"category": "family", "fact": "Filho estuda na escola municipal"},
         {"category": "preference", "fact": "Prefere respostas em Python"},
     ]
     profile = {
-        "display_name": "Osmar",
-        "full_name": "Osmar Gonçalves de Albuquerque",
-        "birth_date": "1980-08-28",
+        "display_name": "Carlos",
+        "full_name": "Carlos Mendes da Silva",
+        "birth_date": "1988-05-14",
         "occupation": "Desenvolvedor",
     }
 
@@ -144,20 +145,21 @@ def test_sanitize_memory_for_external_general_query():
     assert sanitized_facts[0]["fact"] == "Prefere respostas em Python"
     assert "full_name" not in sanitized_profile
     assert "birth_date" not in sanitized_profile
-    assert sanitized_profile["display_name"] == "Osmar"
+    assert sanitized_profile["display_name"] == "Carlos"
 
 
 def test_sanitize_memory_for_external_family_query():
     """Quando o usuário pergunta expressamente sobre família, os fatos são preservados sob demanda."""
     facts = [
-        {"category": "identity", "fact": "Osmar Gonçalves"},
-        {"category": "family", "fact": "Vera Lúcia: esposa, contadora"},
+        {"category": "identity", "fact": "Carlos Mendes"},
+        {"category": "personal", "fact_key": "family.spouse_name", "fact": "Esposa Marina"},
+        {"category": "family", "fact": "Marina Souza: esposa, contadora"},
         {"category": "family", "fact": "Filho estuda na escola municipal"},
         {"category": "preference", "fact": "Prefere respostas em Python"},
     ]
     profile = {
-        "display_name": "Osmar",
-        "full_name": "Osmar Gonçalves",
+        "display_name": "Carlos",
+        "full_name": "Carlos Mendes",
     }
 
     sanitized_facts, sanitized_profile = sanitize_memory_for_external(
@@ -169,7 +171,8 @@ def test_sanitize_memory_for_external_family_query():
     # Fatos de família são mantidos
     family_facts = [f for f in sanitized_facts if f["category"] == "family"]
     assert len(family_facts) == 2
-    assert "Vera Lúcia: esposa, contadora" in [f["fact"] for f in family_facts]
+    assert any(f.get("fact_key") == "family.spouse_name" for f in sanitized_facts)
+    assert "Marina Souza: esposa, contadora" in [f["fact"] for f in family_facts]
 
 
 def test_extract_code_filename_comment():

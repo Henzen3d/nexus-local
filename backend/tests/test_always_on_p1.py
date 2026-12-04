@@ -293,11 +293,14 @@ async def test_p1_personal_memory_continuation_and_distractors_before_after(p1_d
     latency_ms = (time.perf_counter() - t0) * 1000.0
     assert latency_ms < 150.0
     cont_facts = [r["fact"] for r in cont_rows]
-    # Recall na continuação: inclui preferências recentes/correção e stack usada no turno anterior, respeitando budget
+    # A continuação inclui a preferência fixada e o assunto do turno, sem completar por recência.
     assert len(cont_rows) <= 10
     assert any("Prefere respostas objetivas" in f for f in cont_facts)
     assert any("FastAPI e React" in f for f in cont_facts)
-    assert any("Neovim" in f for f in cont_facts)
+    assert not any("Neovim" in f or "Curitiba" in f for f in cont_facts)
+    editor_rows = await db_mod.get_relevant_memory(uid, "Qual editor uso?")
+    assert any("Neovim" in r["fact"] for r in editor_rows)
+    assert not any("VS Code" in r["fact"] for r in editor_rows)
     assert not any("VS Code" in f for f in cont_facts)
 
     # 3. build_memory_context em provedor externo aplica sanitização (não vaza dado de família) enquanto local mantém
@@ -308,7 +311,7 @@ async def test_p1_personal_memory_continuation_and_distractors_before_after(p1_d
         True,
         "openrouter",
         "model-x",
-        recent_context="FastAPI e React",
+        recent_context="Estávamos falando da irmã Ana em Curitiba.",
     )
     assert "Ana" not in ext_text
     assert "FastAPI" in ext_text or "português" in ext_text
@@ -320,6 +323,6 @@ async def test_p1_personal_memory_continuation_and_distractors_before_after(p1_d
         True,
         "ollama",
         "llama3",
-        recent_context="FastAPI e React",
+        recent_context="Estávamos falando da irmã Ana em Curitiba.",
     )
-    assert "Ana" in local_text
+    assert "Curitiba" in local_text

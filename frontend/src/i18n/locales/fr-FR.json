@@ -1203,7 +1203,7 @@
     "scopeProject": "Projet : {{name}}",
     "scopeProjectShort": "Projet",
     "scopeUnknown": "Origine incertaine",
-    "usedSummary": "Mémoire utilisée ({{count}})",
+    "usedSummary": "Souvenirs en contexte ({{count}})",
     "viewOriginConv": "Voir l’origine"
   },
   "proactive": {

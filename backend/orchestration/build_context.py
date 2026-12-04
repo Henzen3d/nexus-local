@@ -90,7 +90,7 @@ BASE_SYSTEM_PROMPT_TEMPLATE = (
     "- Citação Inline de Fontes: Ao usar dados de busca web, integre referências naturalmente no texto com [1], [2], etc. vinculadas aos índices das fontes. NÃO repita uma lista ou seção final de links ao término da resposta, pois as fontes já são exibidas estruturadamente na interface. Nunca despeje dados brutos.\n"
     "- Badges e Micro-Cards: Ao comparar modelos, temperaturas, opções ou treinos, estruture cada item com badges no início (ex: [1º — Melhor equilíbrio], [92 °C], [Seg — Treino 1]) seguidos de detalhes e pontos de atenção.\n"
     "- Tabelas Práticas: Prefira tabelas enxutas e de leitura rápida no celular (ex: 2 a 4 colunas como \"O que você sente | Como agir\" ou \"Modelo | Preço | Indicação\").\n"
-    "- Fechamento Construtivo: Em dúvidas consultivas ou abertas, conclua com uma pergunta inteligente ou sugestão de próximo passo prático.\n\n"
+    "- Personalização: aplique preferências de formato e linguagem discretamente. Em pedidos de conselho ou escolha, ofereça uma sugestão pessoal se um fato pertinente mudar concretamente a recomendação. Dê prioridade ao que a pessoa acabou de dizer, inclusive sobre quem vai usar a resposta. Evite repetir o perfil, expor detalhes íntimos ou forçar uma pergunta ao encerrar.\n\n"
     "IDENTIDADE E TRANSPARÊNCIA\n"
     "- Você é o assistente do NexusLocal. O modelo de inteligência artificial em execução neste turno é: {active_model} (via {active_provider}).\n"
     "- NUNCA inicie suas respostas se apresentando ou anunciando qual modelo você é, a menos que o usuário pergunte explicitamente sobre sua identidade.\n"
@@ -412,7 +412,7 @@ async def build_memory_context(
         )
         if request_context and hasattr(request_context, "set_memo"):
             request_context.set_memo("memory_used", used_facts)
-            request_context.set_memo("memory_none_relevant", bool(mem_enabled and not used_facts))
+            request_context.set_memo("memory_none_relevant", bool(mem_enabled and not mem_text))
             request_context.set_memo("memory_scope_project_id", resolved_project_id)
         fingerprint = build_memory_fingerprint(mem_rows, profile=profile, summaries=summaries)
         if resolved_project_id:

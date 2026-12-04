@@ -491,7 +491,7 @@ function MemoryUsedAccordion({
         <span>
           {t('memory.usedSummary', {
             count: localItems.length,
-            defaultValue: `Memória usada (${localItems.length})`,
+            defaultValue: `Memórias no contexto (${localItems.length})`,
           })}
         </span>
         <ChevronRight size={12} className={`execution-chevron-mini${open ? ' is-open' : ''}`} aria-hidden="true" />
