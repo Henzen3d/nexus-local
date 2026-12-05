@@ -34,6 +34,7 @@ DEFAULT_PROVIDER_LIMITS: Dict[str, RateLimitConfig] = {
     "freetheai": RateLimitConfig(provider_id="freetheai", rpm=15, burst_size=3),
     "llm7": RateLimitConfig(provider_id="llm7", rpm=15, burst_size=3),
     "agnes": RateLimitConfig(provider_id="agnes", rpm=20, burst_size=4),
+    "inkstone": RateLimitConfig(provider_id="inkstone", rpm=50, burst_size=5),
 }
 
 

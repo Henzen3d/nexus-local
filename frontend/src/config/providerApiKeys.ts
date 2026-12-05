@@ -28,6 +28,7 @@ export const PROVIDER_API_KEY_URLS: Record<string, string> = {
   agnes: 'https://www.agnes-ai.com',
   orcarouter: 'https://www.orcarouter.ai',
   bynara: 'https://router.bynara.id',
+  inkstone: 'https://discovery-api.intern-ai.org.cn/v1',
 }
 
 export function getProviderApiKeyUrl(providerId: string): string | undefined {

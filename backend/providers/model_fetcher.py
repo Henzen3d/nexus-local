@@ -15,6 +15,18 @@ def vision_from_architecture(architecture) -> bool:
     return any(str(m).lower() == "image" for m in mods)
 
 
+def _model_supports_vision(model_data: Any) -> bool:
+    """Genericos: provedores como InkStone expõem `input_modalities` no topo."""
+    if not isinstance(model_data, dict):
+        return False
+    mods = model_data.get("input_modalities")
+    if not mods:
+        return False
+    if isinstance(mods, str):
+        mods = [mods]
+    return any(str(m).lower() in ("image", "video", "multimodal") for m in mods)
+
+
 def _openrouter_model_is_free(model_id: str, pricing: Any) -> bool:
     if model_id.endswith(":free") or model_id == "openrouter/free":
         return True

@@ -210,6 +210,7 @@ const renderCardIcon = (type: string) => {
 
 const KNOWN_PROVIDERS: Record<string, string> = {
   cloudflare: 'Cloudflare',
+  inkstone: 'InkStone',
   groq: 'Groq',
   openrouter: 'OpenRouter',
   huggingface: 'HuggingFace',

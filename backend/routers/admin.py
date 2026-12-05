@@ -181,7 +181,7 @@ async def sync_provider_models(provider_id: str, db, custom_api_key: str = None,
 
         is_auto_free = 1 if (
             (provider_id == "openrouter" and item.get("confirmed_free", model_name.endswith(":free")))
-            or provider_id in ("llm7", "agnes", "freetheai", "orcarouter")
+            or provider_id in ("llm7", "agnes", "freetheai", "orcarouter", "inkstone")
             or (provider_id == "bynara" and model_name in ("agnes-2.5-flash", "laguna-s-2.1", "nemotron-3-ultra-free", "nemotron-3.5-lightning-free"))
         ) else 0
 
@@ -375,7 +375,7 @@ async def list_providers(current_user: dict = Depends(get_current_user)):
             if not active_key:
                 if pid == "zenmux" and current_user.get("role") == "admin":
                     active_key = resolve_env_api_key(pid, None)
-                elif pid in ("orcarouter", "bynara", "freetheai", "llm7"):
+                elif pid in ("orcarouter", "bynara", "freetheai", "llm7", "inkstone"):
                     active_key = resolve_env_api_key(pid, None)
 
             has_usable_key = bool(active_key) or pid == "ollama"

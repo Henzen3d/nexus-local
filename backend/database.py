@@ -837,6 +837,28 @@ DEFAULT_PROVIDERS = [
             ("bynara/nemotron-3.5-lightning-free", "nemotron-3.5-lightning-free", "Nemotron 3.5 Lightning Free", 1000000),
         ],
     },
+    # --- InkStone ---
+    {
+        "id": "inkstone",
+        "name": "InkStone",
+        "base_url": "https://discovery-api.intern-ai.org.cn/v1",
+        "env_key": "INKSTONE_API_KEY",
+        "env_fallback": "https://openai.intern-ai.org.cn/v1",
+        "is_free": 1,
+        "rate_limit": 50,  # 50 RPM generation models (IntlRateLimit)
+        "models": [
+            ("inkstone/agents-a1", "Agents-A1", "Agents A1", 262144),
+            ("inkstone/atria-dawn", "Atria-Dawn", "Atria Dawn", 524288),
+            ("inkstone/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017", "Deepseek V4.1 Flash", 1048576),
+            ("inkstone/glm-5.3", "glm-5.3", "GLM 5.3", 1048576),
+            ("inkstone/intern-s2", "intern-s2", "Intern S2", 262144),
+            ("inkstone/kimi-k3.1-pro", "kimi-k3.1-pro", "Kimi K3.1 Pro", 1048576),
+            ("inkstone/qwen3.8-27b", "qwen3.8-27b", "Qwen 3.8 27B", 262144),
+            ("inkstone/sage-a1-5", "Sage-A1.5", "Sage A1.5", 524288),
+            ("inkstone/sage-a1-5-taiyi", "Sage-A1.5-Taiyi", "Sage A1.5 Taiyi", 524288),
+            ("inkstone/sage-s2.1-flash", "Sage-S2.1-Flash", "Sage S2.1 Flash", 524288),
+        ],
+    },
 ]
 
 
@@ -1328,7 +1350,7 @@ async def init_db():
                 final_ctx = reg_info["context_length"] if reg_info else ctx
                 final_source = 'registry' if reg_info else 'default'
 
-                is_prov_free = 1 if prov.get("id") in ("agnes", "llm7", "freetheai", "orcarouter", "bynara") else 0
+                is_prov_free = 1 if prov.get("id") in ("agnes", "llm7", "freetheai", "orcarouter", "bynara", "inkstone") else 0
                 await db.execute(
                     """INSERT INTO models (id, provider_id, name, display_name, context_length, context_source, confirmed_free)
                        VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1341,6 +1363,23 @@ async def init_db():
                     (model_id, prov["id"], model_name, display_name, final_ctx, final_source, is_prov_free),
                 )
         await db.commit()
+
+        # Limpeza defensiva de eventual resquício legado de `atria` / `custom:atria`
+        # (provedor antigo, site offline). O provedor e os modelos legados são
+        # eliminados; o modelo Atria-Dawn nova família é mantido via inkstone.
+        try:
+            await db.execute(
+                "DELETE FROM models WHERE provider_id IN (SELECT id FROM providers WHERE id IN ('atria', 'custom:atria', 'custom:custom:atria')) AND name = 'Atria-Dawn-Preview'"
+            )
+            await db.commit()
+            await db.execute(
+                "DELETE FROM providers WHERE id IN ('atria', 'custom:atria', 'custom:custom:atria') AND name LIKE '%Atria%'"
+            )
+            await db.commit()
+        except Exception as e:
+            # Legado já removido: sem intercorrência (não é crítico — a geração
+            # do provedor inkstone segue o fluxo a seguir).
+            logger.warning("[database migration] limpeza defensiva de legado atria: %s", e)
 
         # Compare and apply static registry version updates to existing models in database
         registry_version = registry_data.get("version", "unknown")
@@ -1548,7 +1587,7 @@ async def init_db():
             await db.execute(
                 """UPDATE models 
                    SET confirmed_free = 1 
-                   WHERE provider_id IN ('agnes', 'llm7', 'freetheai', 'orcarouter', 'bynara') AND (confirmed_free IS NULL OR confirmed_free = 0)"""
+                   WHERE provider_id IN ('agnes', 'llm7', 'freetheai', 'orcarouter', 'bynara', 'inkstone') AND (confirmed_free IS NULL OR confirmed_free = 0)"""
             )
             await db.commit()
         except Exception as e:
@@ -1572,7 +1611,7 @@ async def init_db():
 
         # Provedores gratuitos OrcaRouter e Bynara (garante is_free = 1 e chaves nos admins)
         try:
-            await db.execute("UPDATE providers SET is_free = 1 WHERE id IN ('orcarouter', 'bynara')")
+            await db.execute("UPDATE providers SET is_free = 1 WHERE id IN ('orcarouter', 'bynara', 'inkstone')")
             async with db.execute("SELECT id FROM users WHERE role = 'admin'") as cur:
                 admins = await cur.fetchall()
             orca_k = (os.getenv("ORCAROUTER_API_KEY") or "").strip()
