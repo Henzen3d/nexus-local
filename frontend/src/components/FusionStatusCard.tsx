@@ -4,6 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import { markdownComponents } from './markdownComponents'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store/useStore'
 import type { FusionStatusEntry } from '../types'
 
@@ -52,13 +53,13 @@ export function FusionStatusCard({
     return owner ? owner.id === s.activeFusionMessageId : false
   })
 
-  const storeMeta = useStore((s) => {
+  const storeMeta = useStore(useShallow((s) => {
     const owner = s.messages.find((m) => m.role === 'fusion_status' && m.fusion_statuses === fusionStatuses)
     return {
       judgeProviderId: owner?.fusion_judge_provider_id ?? null,
       isPartial: owner?.fusion_is_partial ?? false,
     }
-  })
+  }))
 
   const isActiveCard = isActive !== undefined ? isActive : isActiveFromStore
   const isComplete = !isActiveCard
