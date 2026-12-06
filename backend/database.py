@@ -847,16 +847,16 @@ DEFAULT_PROVIDERS = [
         "is_free": 1,
         "rate_limit": 50,  # 50 RPM generation models (IntlRateLimit)
         "models": [
-            ("inkstone/agents-a1", "Agents-A1", "Agents A1", 262144),
-            ("inkstone/atria-dawn", "Atria-Dawn", "Atria Dawn", 524288),
-            ("inkstone/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017", "Deepseek V4.1 Flash", 1048576),
-            ("inkstone/glm-5.3", "glm-5.3", "GLM 5.3", 1048576),
-            ("inkstone/intern-s2", "intern-s2", "Intern S2", 262144),
-            ("inkstone/kimi-k3.1-pro", "kimi-k3.1-pro", "Kimi K3.1 Pro", 1048576),
-            ("inkstone/qwen3.8-27b", "qwen3.8-27b", "Qwen 3.8 27B", 262144),
             ("inkstone/sage-a1-5", "Sage-A1.5", "Sage A1.5", 524288),
+            ("inkstone/atria-dawn", "Atria-Dawn", "Atria Dawn", 524288),
             ("inkstone/sage-a1-5-taiyi", "Sage-A1.5-Taiyi", "Sage A1.5 Taiyi", 524288),
             ("inkstone/sage-s2.1-flash", "Sage-S2.1-Flash", "Sage S2.1 Flash", 524288),
+            ("inkstone/agents-a1", "Agents-A1", "Agents A1", 262144),
+            ("inkstone/intern-s2", "intern-s2", "Intern S2", 262144),
+            ("inkstone/qwen3.8-27b", "qwen3.8-27b", "Qwen 3.8 27B", 262144),
+            ("inkstone/deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017", "Deepseek V4.1 Flash", 1048576),
+            ("inkstone/glm-5.3", "glm-5.3", "GLM 5.3", 1048576),
+            ("inkstone/kimi-k3.1-pro", "kimi-k3.1-pro", "Kimi K3.1 Pro", 1048576),
         ],
     },
 ]
@@ -1369,11 +1369,11 @@ async def init_db():
         # eliminados; o modelo Atria-Dawn nova família é mantido via inkstone.
         try:
             await db.execute(
-                "DELETE FROM models WHERE provider_id IN (SELECT id FROM providers WHERE id IN ('atria', 'custom:atria', 'custom:custom:atria')) AND name = 'Atria-Dawn-Preview'"
+                "DELETE FROM models WHERE LOWER(name) = 'atria-dawn-preview' OR provider_id IN ('atria', 'custom:atria', 'custom:custom:atria')"
             )
             await db.commit()
             await db.execute(
-                "DELETE FROM providers WHERE id IN ('atria', 'custom:atria', 'custom:custom:atria') AND name LIKE '%Atria%'"
+                "DELETE FROM providers WHERE id IN ('atria', 'custom:atria', 'custom:custom:atria')"
             )
             await db.commit()
         except Exception as e:
@@ -1616,6 +1616,7 @@ async def init_db():
                 admins = await cur.fetchall()
             orca_k = (os.getenv("ORCAROUTER_API_KEY") or "").strip()
             bynara_k = (os.getenv("BYNARA_API_KEY") or "").strip()
+            inkstone_k = (os.getenv("INKSTONE_API_KEY") or "").strip()
             for (admin_id,) in admins:
                 if orca_k:
                     await db.execute(
@@ -1633,6 +1634,21 @@ async def init_db():
                            WHERE user_api_keys.api_key IS NULL OR user_api_keys.api_key = '' OR user_api_keys.api_key IN ('free', 'env')""",
                         (admin_id, bynara_k),
                     )
+                if inkstone_k:
+                    await db.execute(
+                        """INSERT INTO user_api_keys (user_id, provider_id, api_key)
+                           VALUES (?, 'inkstone', ?)
+                           ON CONFLICT(user_id, provider_id) DO UPDATE SET api_key = excluded.api_key
+                           WHERE user_api_keys.api_key IS NULL OR user_api_keys.api_key = '' OR user_api_keys.api_key IN ('free', 'env')""",
+                        (admin_id, inkstone_k),
+                    )
+            await db.execute(
+                """UPDATE models
+                   SET supports_vision = 1
+                   WHERE provider_id = 'inkstone'
+                     AND name IN ('Sage-A1.5', 'Sage-S2.1-Flash', 'Agents-A1', 'intern-s2', 'qwen3.8-27b', 'deepseek-v4.1-flash-1017', 'kimi-k3.1-pro')
+                     AND COALESCE(supports_vision, 0) = 0"""
+            )
             await db.commit()
         except Exception as e:
             logger.error("[database migration] erro ao configurar status e chaves admin de orcarouter/bynara:", exc_info=e)

@@ -68,7 +68,7 @@ async def resolve_provider_credential(
                     api_key = resolve_env_api_key(provider_id, api_key)
             except Exception:
                 pass
-        elif provider_id in ("orcarouter", "bynara", "freetheai", "llm7"):
+        elif provider_id in ("orcarouter", "bynara", "freetheai", "llm7", "inkstone"):
             api_key = resolve_env_api_key(provider_id, api_key)
             if not api_key and _global_key and not is_key_sentinel(_global_key):
                 api_key = _global_key.strip()

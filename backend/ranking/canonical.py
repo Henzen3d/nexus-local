@@ -31,7 +31,7 @@ KNOWN_PREFIXES = {
     "openrouter", "nvidia", "gemini", "cloudflare", "siliconflow",
     "groq", "cerebras", "zai", "ollama", "huggingface", "sambanova",
     "longcat", "freetheai", "llm7", "deepseek", "qwen", "openai",
-    "together", "mistral", "cohere", "zenmux", "bynara", "local",
+    "together", "mistral", "cohere", "zenmux", "bynara", "inkstone", "local",
     "lmstudio", "models", "google", "meta-llama", "deepseek-ai",
     "moonshotai", "meta", "aisingapore", "ibm-granite", "nousresearch",
     "defog", "microsoft", "nv-mistralai", "x-ai", "fta", "kai", "ocz",

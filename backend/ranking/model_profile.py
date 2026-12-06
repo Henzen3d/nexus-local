@@ -96,7 +96,7 @@ _TIER_OVERRIDES: Tuple[Tuple[re.Pattern[str], int], ...] = tuple(
     (re.compile(p, re.IGNORECASE), t)
     for p, t in (
         # Fronteira
-        (r"kimi-k2", SIZE_FRONTIER),
+        (r"kimi-k[23]", SIZE_FRONTIER),
         (r"deepseek-v3", SIZE_FRONTIER),
         (r"deepseek-v4-pro", SIZE_FRONTIER),
         (r"deepseek-v4(?!-flash)", SIZE_FRONTIER),
@@ -131,7 +131,7 @@ _TIER_OVERRIDES: Tuple[Tuple[re.Pattern[str], int], ...] = tuple(
         (r"glm-4\.5-air", SIZE_LARGE),
         (r"pixtral-large|command-r-plus|mixtral-8x22b", SIZE_LARGE),
         (r"agnes-[0-9.]+-flash|gpt-5-mini|gpt-4\.1-mini|o4-mini|o3-mini|grok-3-mini", SIZE_LARGE),
-        (r"hy3|nemotron-3\.5-lightning|laguna|jev\b|orcarouter", SIZE_LARGE),
+        (r"hy3|nemotron-3\.5-lightning|laguna|jev\b|orcarouter|sage-a1|sage-s2|atria-dawn|agents-a1|intern-s2", SIZE_LARGE),
         # Médios
         (r"gpt-oss[:\-]20b", SIZE_MEDIUM),
         (r"glm-4\.7-flash|glm-4\.6-flash", SIZE_MEDIUM),
@@ -162,7 +162,7 @@ _QUALITY_TABLE: Tuple[Tuple[re.Pattern[str], float], ...] = tuple(
         (r"deepseek-reasoner|deepseek-r1(?!-distill)", 90), (r"deepseek-chat", 88),
         (r"r1-distill-llama-70b", 82), (r"r1-distill-qwen-32b", 78), (r"r1-distill", 72),
         # Moonshot Kimi
-        (r"kimi-k2\.7", 92), (r"kimi-k2\.6", 91), (r"kimi-k2\.5", 90), (r"kimi-k2", 88),
+        (r"kimi-k3", 93), (r"kimi-k2\.7", 92), (r"kimi-k2\.6", 91), (r"kimi-k2\.5", 90), (r"kimi-k2", 88),
         # Zhipu GLM
         (r"glm-5\.\d-flash", 85), (r"glm-5\.[1-9]", 91), (r"glm-5", 90),
         (r"glm-4\.7-flash", 80), (r"glm-4\.7", 87), (r"glm-4\.6", 86), (r"glm-4\.5-air", 82), (r"glm-4\.5", 85),
@@ -215,6 +215,7 @@ _QUALITY_TABLE: Tuple[Tuple[re.Pattern[str], float], ...] = tuple(
         (r"phi-4", 72), (r"phi-3", 62), (r"phi-2", 45), (r"granite-4", 62), (r"granite", 58),
         (r"hermes-2-pro", 58), (r"sqlcoder", 62), (r"hy4", 86), (r"hy3", 82), (r"longcat-2", 86), (r"longcat", 82),
         (r"agnes-3", 84), (r"agnes-2", 80), (r"laguna", 75), (r"jev\b", 75), (r"orcarouter", 75),
+        (r"sage-a1\.5|atria-dawn", 84), (r"sage-s2|agents-a1|intern-s2", 82),
     )
 )
 

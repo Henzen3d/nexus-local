@@ -3,28 +3,37 @@ from decimal import Decimal, InvalidOperation
 import httpx
 from typing import List, Dict, Any, Optional
 
+def _has_image_modality(mods: Any) -> bool:
+    """Detecta modalidade de imagem em strings ('image') ou dicts ({'type': 'image'})."""
+    if not mods:
+        return False
+    if isinstance(mods, str):
+        mods = [mods]
+    if not isinstance(mods, list):
+        return False
+    for m in mods:
+        if isinstance(m, dict):
+            if str(m.get("type") or "").lower() in ("image", "vision", "multimodal"):
+                return True
+        elif str(m).lower() in ("image", "vision", "multimodal"):
+            return True
+    return False
+
+
 def vision_from_architecture(architecture) -> bool:
     """OpenRouter: architecture.input_modalities. Sem o campo, False."""
     if not isinstance(architecture, dict):
         return False
-    mods = architecture.get("input_modalities")
-    if not mods:
-        return False
-    if isinstance(mods, str):
-        mods = [mods]
-    return any(str(m).lower() == "image" for m in mods)
+    return _has_image_modality(architecture.get("input_modalities"))
 
 
 def _model_supports_vision(model_data: Any) -> bool:
-    """Genericos: provedores como InkStone expõem `input_modalities` no topo."""
+    """Genéricos: provedores como InkStone expõem `input_modalities` no topo."""
     if not isinstance(model_data, dict):
         return False
-    mods = model_data.get("input_modalities")
-    if not mods:
-        return False
-    if isinstance(mods, str):
-        mods = [mods]
-    return any(str(m).lower() in ("image", "video", "multimodal") for m in mods)
+    return _has_image_modality(model_data.get("input_modalities")) or vision_from_architecture(
+        model_data.get("architecture")
+    )
 
 
 def _openrouter_model_is_free(model_id: str, pricing: Any) -> bool:
@@ -244,7 +253,11 @@ class ModelFetcher:
                 name = m.get("id")
                 ctx = m.get("context_length") or m.get("context_window")
                 if name:
-                    results.append({"model_name": name, "context_length": parse_context_length(ctx), "supports_vision": False})
+                    results.append({
+                        "model_name": name,
+                        "context_length": parse_context_length(ctx),
+                        "supports_vision": _model_supports_vision(m),
+                    })
             return results
 
     @staticmethod
