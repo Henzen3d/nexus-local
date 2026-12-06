@@ -261,6 +261,7 @@ async def _get_next_best_ranked_model(
     exclude_family_ids: list[str],
     user_id: Optional[str] = None,
     candidate_model_ids: Optional[set[str]] = None,
+    exclude_provider_ids: Optional[set[str]] = None,
 ) -> Optional[tuple[str, str, str]]:
     """
     Retorna (model_id, provider_id, display_name) do melhor modelo disponível
@@ -338,6 +339,8 @@ async def _get_next_best_ranked_model(
         mid, pid, dname, _ = row
         if candidate_model_ids is not None and mid not in candidate_model_ids:
             continue
+        if exclude_provider_ids and pid in exclude_provider_ids:
+            continue
         # Gate duro de elegibilidade (filtra breaker OPEN, quarentenas, cooldowns canônicos, saturação de quota)
         elig = await check_candidate_eligibility(
             model_id=mid,
@@ -377,6 +380,7 @@ async def resolve_model_with_failover(
     exclude_model_ids: Optional[list[str]] = None,
     user_id: Optional[str] = None,
     requirements: FallbackRequirements | None = None,
+    exclude_provider_ids: Optional[set[str]] = None,
 ) -> ResolvedModel:
     """
     Resolve o modelo final a ser usado, com cascata de failover de 2 tiers.
@@ -451,6 +455,11 @@ async def resolve_model_with_failover(
                 skip_reason = "missing_key"
             failover_reason = skip_reason
 
+    if exclude_provider_ids and provider_id in exclude_provider_ids:
+        force_skip = True
+        skip_reason = "provider_reserved_in_turn"
+        failover_reason = skip_reason
+
     # ── Verificação do modelo solicitado via Gate de Elegibilidade ───────────
     from backend.ranking.eligibility import check_candidate_eligibility
     requested_eligibility = await check_candidate_eligibility(
@@ -481,6 +490,7 @@ async def resolve_model_with_failover(
                 exclude_model_ids=exclude_model_ids,
                 user_id=user_id,
                 requirements=requirements,
+                exclude_provider_ids=exclude_provider_ids,
             )
 
         # Caminho feliz — sem failover
@@ -519,6 +529,7 @@ async def resolve_model_with_failover(
         fallback = await _resolve_fallback_in_pool(
             requested_model_id, db, failover_reason, exclude_model_ids,
             user_id, family_result, pool,
+            exclude_provider_ids=exclude_provider_ids,
         )
         if fallback:
             return fallback
@@ -534,6 +545,7 @@ async def _resolve_fallback_in_pool(
     exclude_model_ids: list[str] | None, user_id: str | None,
     family_result: tuple[str, list[tuple[str, str, int]]] | None,
     candidate_model_ids: set[str] | None,
+    exclude_provider_ids: Optional[set[str]] = None,
 ) -> ResolvedModel | None:
     from backend.ranking.eligibility import check_candidate_eligibility
 
@@ -554,6 +566,8 @@ async def _resolve_fallback_in_pool(
 
         for member_model_id, member_provider_id, fallback_order in members:
             if candidate_model_ids is not None and member_model_id not in candidate_model_ids:
+                continue
+            if exclude_provider_ids and member_provider_id in exclude_provider_ids:
                 continue
             # Pula o modelo original ou modelos já excluídos
             if member_model_id == requested_model_id or (exclude_model_ids and member_model_id in exclude_model_ids):
@@ -625,6 +639,7 @@ async def _resolve_fallback_in_pool(
         exclude_family_ids=[family_id] if family_id else [],
         user_id=user_id,
         candidate_model_ids=candidate_model_ids,
+        exclude_provider_ids=exclude_provider_ids,
     )
 
     if next_best:

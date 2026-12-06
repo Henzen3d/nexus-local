@@ -4,7 +4,7 @@ import Renderer, { act } from 'react-test-renderer'
 import { api } from '../../src/api/client'
 import { useChat } from '../../src/hooks/useChat'
 import { useStore } from '../../src/store/useStore'
-import type { ConversationDetail, Message } from '../../src/types'
+import type { ConversationDetail, Message, TurnStatusResponse } from '../../src/types'
 
 class TestSocket {
   static OPEN = 1
@@ -114,7 +114,22 @@ export async function runChatSocketProbe() {
       assert.equal(original.voice_mode, true)
       assert.ok(original.request_id)
 
+      socket.receive({
+        type: 'request_ack', request_id: original.request_id, conversation_id: 'A',
+        user_message_id: 'original-pdf', status: 'streaming', turn_id: originalTurn,
+      })
+      assert.equal(state().pendingTurn?.status, 'streaming')
+      const errorsBefore = state().messages.filter((message) => message.role === 'error').length
       socket.receive({ type: 'error', message: 'Falha simulada', turn_id: originalTurn, conversation_id: 'A' })
+      assert.equal(state().pendingTurn?.status, 'failed')
+      socket.receive({
+        type: 'stream_end', outcome: 'error', message: 'Falha simulada',
+        turn_id: originalTurn, conversation_id: 'A',
+      })
+      assert.equal(state().messages.filter((message) => message.role === 'error').length, errorsBefore + 1)
+      assert.equal(state().pendingTurn?.errorMessage, 'Falha simulada')
+      assert.equal(state().isStreaming, false)
+      assert.equal(state().isGenerating, false)
       const retry = state().toasts.at(-1)?.action
       assert.ok(retry)
       const userMessages = state().messages.filter((message) => message.role === 'user').length
@@ -123,10 +138,40 @@ export async function runChatSocketProbe() {
       assert.notEqual(newTurn, originalTurn)
       assert.deepEqual(replayed, original)
       assert.equal(state().messages.filter((message) => message.role === 'user').length, userMessages)
+      socket.receive({ type: 'stream_end', outcome: 'error', turn_id: originalTurn, conversation_id: 'A' })
+      assert.equal(state().pendingTurn?.status, 'sending')
       socket.receive({ type: 'token', content: 'Resposta do PDF', turn_id: newTurn })
       socket.receive({ type: 'stream_end', outcome: 'success', conversation_id: 'A', message_id: 'retried', turn_id: newTurn })
       useStore.setState({ selectedModelId: 'test-model', selectedProviderId: 'test-provider' })
     })
+
+    act(() => {
+      assert.equal(client.sendMessage('servidor legado', undefined, undefined, undefined, false), true)
+      socket.receive({ type: 'error', message: 'Falha legada' })
+      assert.equal(state().pendingTurn?.status, 'failed')
+      assert.equal(state().pendingTurn?.errorMessage, 'Falha legada')
+      assert.equal(state().isGenerating, false)
+    })
+
+    const failedTurn = state().pendingTurn
+    assert.ok(failedTurn)
+    const originalGetTurnStatus = api.getTurnStatus
+    try {
+      useStore.setState({ user: { id: 'probe-user', username: 'probe', role: 'user' } })
+      let respond!: (status: TurnStatusResponse) => void
+      api.getTurnStatus = () => new Promise((resolve) => { respond = resolve })
+      await act(async () => {
+        state().setPendingTurn({ ...failedTurn, status: 'streaming' })
+        const reconcile = state().reconcilePendingTurn()
+        state().setPendingTurn(failedTurn)
+        respond({ found: true, request_id: failedTurn.request.request_id!, status: 'streaming' })
+        await reconcile
+      })
+      assert.equal(state().pendingTurn?.status, 'failed', 'late polling must not undo the terminal state')
+    } finally {
+      api.getTurnStatus = originalGetTurnStatus
+      useStore.setState({ user: null })
+    }
 
     act(() => {
       assert.equal(client.sendMessage('/imagem teste', undefined, undefined, undefined, false), true)

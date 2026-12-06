@@ -658,7 +658,17 @@
     "webSearchTag": "web search",
     "judgeTag": "Judge",
     "refinedAs": "Interpreted as: \"{{prompt}}\"",
-    "parallelModels": "Parallel Models"
+    "parallelModels": "Parallel Models",
+    "fallbackTag": "代替",
+    "fallbackFrom": "{{model}} からのフォールバック",
+    "attemptCount": "{{count}}回目",
+    "errorTimeout": "タイムアウト",
+    "errorRateLimit": "レート制限",
+    "errorEmpty": "空の応答",
+    "errorAuth": "認証エラー",
+    "errorUnavailable": "利用不可",
+    "errorCancelled": "キャンセル",
+    "judgePartialTimeout": "一部のみ（タイムアウト）"
   },
   "admin": {
     "degraded": "低下",

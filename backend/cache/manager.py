@@ -399,6 +399,55 @@ class CacheManager:
             await db.commit()
         return {"exact_deleted": exact_del, "semantic_deleted": sem_del}
 
+    # ── Fusion isolated exact cache (F-08) ───────────────────────────────────
+
+    FUSION_EXACT_NAMESPACE = "fusion:exact:v1"
+
+    async def get_exact_fusion(
+        self,
+        judge_model_id: str,
+        payload: dict,
+        *,
+        user_id: str | None = None,
+    ) -> Optional[CacheHit]:
+        """Consulta restrita ao cache exato isolado do Modo Fusion (nunca semântico)."""
+        if not user_id:
+            return None
+        settings = await self.get_settings()
+        if not settings["enabled"] or not settings["exact_enabled"]:
+            return None
+        ns_model = f"{self.FUSION_EXACT_NAMESPACE}:{judge_model_id}"
+        return await self._get_exact(
+            ns_model,
+            [payload],
+            settings["exact_ttl_hours"],
+            user_id=user_id,
+        )
+
+    async def set_exact_fusion(
+        self,
+        judge_model_id: str,
+        payload: dict,
+        response_json: str,
+        *,
+        user_id: str | None = None,
+    ) -> None:
+        """Grava entrada versionada no cache exato isolado do Modo Fusion."""
+        if not user_id or not response_json:
+            return
+        settings = await self.get_settings()
+        if not settings["enabled"] or not settings["exact_enabled"]:
+            return
+        ns_model = f"{self.FUSION_EXACT_NAMESPACE}:{judge_model_id}"
+        token_est = _estimate_tokens(response_json)
+        await self._set_exact(
+            ns_model,
+            [payload],
+            response_json,
+            token_est,
+            user_id=user_id,
+        )
+
     # ── Private: exact ────────────────────────────────────────────────────────
 
     def _hash_messages(self, model_id: str, messages: list, user_id: str | None = None) -> str:

@@ -33,6 +33,7 @@ _SENSITIVE_LOG_PATTERNS = [
     re.compile(r"\b(AIza[0-9A-Za-z\-_]{20,})"),
     re.compile(r"((?:api_key|apikey|access_token|secret|password)\s*[=:]\s*)([^\s,;'\"]+)", re.IGNORECASE),
 ]
+_URL_TOKEN = re.compile(r"([?&]token=)[^&#\s'\"]+", re.IGNORECASE)
 
 
 def redact_sensitive_text(text: str) -> str:
@@ -45,7 +46,7 @@ def redact_sensitive_text(text: str) -> str:
     out = _SENSITIVE_LOG_PATTERNS[2].sub("***REDACTED***", out)
     out = _SENSITIVE_LOG_PATTERNS[3].sub("***REDACTED***", out)
     out = _SENSITIVE_LOG_PATTERNS[4].sub(r"\1***REDACTED***", out)
-    return out
+    return _URL_TOKEN.sub(r"\1***REDACTED***", out)
 
 
 class _SecretRedactionFilter(logging.Filter):
@@ -64,6 +65,28 @@ class _SecretRedactionFilter(logging.Filter):
         return True
 
 
+class _UvicornPathFilter(logging.Filter):
+    """Remove query strings from Uvicorn request paths, preserving its formatter arguments."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if not isinstance(args, tuple):
+            return True
+        if record.name == "uvicorn.access" and len(args) == 5:
+            index = 2
+        elif record.name == "uvicorn.error" and "WebSocket %s" in str(record.msg) and len(args) >= 2:
+            index = 1
+        else:
+            return True
+        path = args[index]
+        if isinstance(path, str) and "?" in path:
+            record.args = (*args[:index], path.partition("?")[0], *args[index + 1:])
+        return True
+
+
+_UVICORN_PATH_FILTER = _UvicornPathFilter()
+
+
 class _ContextDefaults(logging.Filter):
     """Garante defaults de user_id, conversation_id e turn_id para formatos customizados."""
 
@@ -77,7 +100,13 @@ class _ContextDefaults(logging.Filter):
         return True
 
 
-class _ContextualFormatter(logging.Formatter):
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        # Exception text and context are appended after record.getMessage().
+        return redact_sensitive_text(super().format(record))
+
+
+class _ContextualFormatter(_RedactingFormatter):
     """Formatter padrão que compõe sufixos user/conv/turn na linha principal só quando presentes."""
 
     @staticmethod
@@ -85,7 +114,7 @@ class _ContextualFormatter(logging.Formatter):
         if value is None:
             return None
         text = str(value).strip()
-        if not text or text == "-":
+        if text == "-" or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", text):
             return None
         return text
 
@@ -111,7 +140,7 @@ class _ContextualFormatter(logging.Formatter):
 def _build_formatter(fmt: Optional[str]) -> logging.Formatter:
     if fmt is None:
         return _ContextualFormatter(_DEFAULT_FMT, datefmt=_DEFAULT_DATEFMT)
-    return logging.Formatter(fmt, datefmt=_DEFAULT_DATEFMT)
+    return _RedactingFormatter(fmt, datefmt=_DEFAULT_DATEFMT)
 
 
 def configure_logging(
@@ -141,11 +170,12 @@ def configure_logging(
         stream = sys.stderr
 
     formatter = _build_formatter(fmt)
+    for name in ("uvicorn.error", "uvicorn.access"):
+        logging.getLogger(name).addFilter(_UVICORN_PATH_FILTER)
 
     # Handler para stdout/stderr (docker logs)
     stream_handler = logging.StreamHandler(stream)
     stream_handler.addFilter(_ContextDefaults())
-    stream_handler.addFilter(_SecretRedactionFilter())
     stream_handler.setFormatter(formatter)
     root_logger.addHandler(stream_handler)
 
@@ -156,7 +186,6 @@ def configure_logging(
             log_path.parent.mkdir(parents=True, exist_ok=True)
             file_handler = logging.FileHandler(log_path, encoding='utf-8')
             file_handler.addFilter(_ContextDefaults())
-            file_handler.addFilter(_SecretRedactionFilter())
             file_handler.setFormatter(formatter)
             root_logger.addHandler(file_handler)
         except Exception as e:

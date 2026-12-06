@@ -48,10 +48,12 @@ def test_join_do_juiz_nao_carrega_resposta_inteira():
 
 
 def test_orchestrator_aplica_cap_no_join_do_juiz():
-    source = Path("backend/fusion/orchestrator.py").read_text(encoding="utf-8")
-    assert "cap_judge_block(r['response'])" in source
-    assert "judge_timeout_action(full_response)" in source
-    assert "max_tokens=256" in source
+    orch_source = Path("backend/fusion/orchestrator.py").read_text(encoding="utf-8")
+    ctx_source = Path("backend/fusion/judge_context.py").read_text(encoding="utf-8")
+    assert "build_budgeted_judge_messages(" in orch_source
+    assert "select_judge_evidence(" in ctx_source
+    assert "judge_timeout_action(full_response)" in orch_source
+    assert "max_tokens=256" in orch_source
 
 
 @pytest.mark.asyncio

@@ -299,3 +299,159 @@ test('useChat mantém isolamento na troca de chat, terminal legado, imagem e per
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('F-07: decodeChatFrame aceita fusion_status completo e legado sem provider_id', () => {
+  const full = decodeChatFrame(JSON.stringify({
+    type: 'fusion_status',
+    model_id: 'p1/m1_alt',
+    position: 0,
+    resolved_model_id: 'p1/m1_alt',
+    provider_id: 'p1',
+    attempt: 2,
+    status: 'done',
+    was_fallback: true,
+    original_model_id: 'p1/m1',
+    duration_ms: 420,
+    turn_id: 'turn-1',
+  }))
+  assert.ok(full && full.type === 'fusion_status')
+  assert.equal(full.position, 0)
+  assert.equal(full.was_fallback, true)
+  assert.equal(full.resolved_model_id, 'p1/m1_alt')
+  assert.equal(full.attempt, 2)
+
+  const legacyErr = decodeChatFrame(JSON.stringify({
+    type: 'fusion_status',
+    model_id: 'p2/m2',
+    status: 'error',
+    error_reason: 'timeout',
+  }))
+  assert.ok(legacyErr && legacyErr.type === 'fusion_status')
+  assert.equal(legacyErr.status, 'error')
+  assert.equal(legacyErr.error_reason, 'timeout')
+})
+
+test('F-07: store indexa Fusion por turn_id, torna replay idempotente e isola turnos antigos', async () => {
+  const dir = await mkdtemp(join(process.cwd(), 'node_modules', '.fusion-store-probe-'))
+  const prevDoc = (globalThis as Record<string, unknown>).document
+  const prevWindow = (globalThis as Record<string, unknown>).window
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage
+  try {
+    ;(globalThis as Record<string, unknown>).document = {
+      documentElement: {
+        lang: 'pt-BR',
+        setAttribute: () => {},
+        style: { setProperty: () => {} },
+        classList: { add: () => {}, remove: () => {}, toggle: () => {} },
+      },
+      hidden: false,
+      visibilityState: 'visible',
+    }
+    if (!prevWindow) {
+      ;(globalThis as Record<string, unknown>).window = {
+        location: { origin: 'http://localhost' },
+        matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+      }
+    }
+    if (!prevStorage) {
+      const bag = new Map<string, string>()
+      ;(globalThis as Record<string, unknown>).localStorage = {
+        getItem: (k: string) => bag.get(k) ?? null,
+        setItem: (k: string, v: string) => { bag.set(k, v) },
+        removeItem: (k: string) => { bag.delete(k) },
+      }
+    }
+    const outfile = join(dir, 'store.mjs')
+    await build({
+      entryPoints: ['src/store/useStore.ts'],
+      outfile,
+      bundle: true,
+      packages: 'external',
+      platform: 'node',
+      format: 'esm',
+      logOverride: { 'duplicate-object-key': 'silent' },
+      define: {
+        'import.meta.env.VITE_API_URL': 'undefined',
+        'import.meta.env.VITE_WS_URL': 'undefined',
+        'import.meta.env.DEV': 'false',
+      },
+    })
+    const storeMod = await import(pathToFileURL(outfile).href)
+    const useStore = storeMod.useStore
+    useStore.setState({
+      messages: [
+        {
+          id: 'fusion-persisted-old',
+          role: 'fusion_status',
+          content: '',
+          turn_id: 'persisted-old',
+          fusion_statuses: [{ model_id: 'old/m', provider_id: 'old', status: 'done', position: 0 }],
+          fusion_judge_model_id: 'old/judge',
+        },
+      ],
+      activeStreamTurnId: 'turn-1',
+      activeFusionMessageId: null,
+      activeFusionTurnKey: null,
+    })
+
+    // 1. Inicia turno-1
+    useStore.getState().setFusionStatuses([
+      { model_id: 'p1/m1', provider_id: '', status: 'pending', position: 0 },
+      { model_id: 'p2/m2', provider_id: '', status: 'pending', position: 1 },
+    ], 'turn-1')
+    assert.equal(useStore.getState().messages.filter((m: { role: string }) => m.role === 'fusion_status').length, 2)
+
+    // 2. Replay idempotente no reattach não duplica card nem posições
+    useStore.getState().setFusionStatuses([
+      { model_id: 'p1/m1', provider_id: '', status: 'pending', position: 0 },
+      { model_id: 'p2/m2', provider_id: '', status: 'pending', position: 1 },
+    ], 'turn-1')
+    assert.equal(useStore.getState().messages.filter((m: { role: string }) => m.role === 'fusion_status').length, 2)
+
+    // 3. Evento tardio de outro turno nunca muta o card ativo nem o histórico
+    useStore.getState().updateFusionStatus({
+      model_id: 'p1/m1',
+      position: 0,
+      status: 'error',
+      error_reason: 'timeout',
+      turn_id: 'turn-stale',
+    })
+    const card1Before = useStore.getState().messages.find((m: { turn_id?: string | null }) => m.turn_id === 'turn-1')!
+    assert.equal(card1Before.fusion_statuses![0].status, 'pending')
+
+    // 4. Evento válido atualiza fallback, attempt, duration_ms e partial timeout por posição
+    useStore.getState().updateFusionStatus({
+      model_id: 'p1/m1_alt',
+      position: 0,
+      resolved_model_id: 'p1/m1_alt',
+      original_model_id: 'p1/m1',
+      was_fallback: true,
+      provider_id: 'p1',
+      attempt: 2,
+      duration_ms: 510,
+      status: 'done',
+      turn_id: 'turn-1',
+    })
+    useStore.getState().setFusionPartial(true, 'turn-1')
+
+    const card1After = useStore.getState().messages.find((m: { turn_id?: string | null }) => m.turn_id === 'turn-1')!
+    assert.equal(card1After.fusion_statuses!.length, 2)
+    assert.equal(card1After.fusion_statuses![0].was_fallback, true)
+    assert.equal(card1After.fusion_statuses![0].resolved_model_id, 'p1/m1_alt')
+    assert.equal(card1After.fusion_statuses![0].attempt, 2)
+    assert.equal(card1After.fusion_statuses![0].duration_ms, 510)
+    assert.equal(card1After.fusion_is_partial, true)
+
+    // Histórico permanece intocado
+    const oldCard = useStore.getState().messages.find((m: { id: string }) => m.id === 'fusion-persisted-old')!
+    assert.equal(oldCard.fusion_statuses![0].model_id, 'old/m')
+  } finally {
+    if (prevDoc === undefined) delete (globalThis as Record<string, unknown>).document
+    else (globalThis as Record<string, unknown>).document = prevDoc
+    if (prevWindow === undefined) delete (globalThis as Record<string, unknown>).window
+    else (globalThis as Record<string, unknown>).window = prevWindow
+    if (prevStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage
+    else (globalThis as Record<string, unknown>).localStorage = prevStorage
+    await rm(dir, { recursive: true, force: true })
+  }
+})

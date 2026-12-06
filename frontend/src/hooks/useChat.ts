@@ -266,7 +266,8 @@ export function useChat() {
       }
 
       const isTurnProgress = isTurnProgressFrame(msg.type)
-      if (!isGeneratingRef.current && (isTurnProgress || msg.type === 'stream_end' || msg.type === 'conversation_created')) {
+      const isTerminal = msg.type === 'error' || msg.type === 'stream_end'
+      if (!isGeneratingRef.current && (isTurnProgress || isTerminal || msg.type === 'conversation_created')) {
         return
       }
 
@@ -354,32 +355,39 @@ export function useChat() {
             }
           }
           break
+        case 'error':
         case 'stream_end':
           clearWatchdog()
           isGeneratingRef.current = false
           clearTurnBinding()
-          if (!isStreamEndSuccess(msg)) {
-            const capturedPartial = msg.partial_content ?? s.streamingContent ?? s.pendingTurn?.partialContent ?? ''
-            // Terminal de falha/vazio/timeout: destrava compositor e descarta rascunho sem criar bolha sem ID
+          if (msg.type === 'error' || !isStreamEndSuccess(msg)) {
+            // Alguns servidores enviam só error. Finalize o estado no primeiro frame de falha.
+            const terminal = msg.type === 'stream_end' ? msg : null
+            const capturedPartial = terminal?.partial_content ?? (s.streamingContent || s.pendingTurn?.partialContent || '')
             s.discardStreamDraft()
             if (s.pendingTurn) {
               s.setPendingTurn({
                 ...s.pendingTurn,
                 conversationId: msg.conversation_id ?? s.pendingTurn.conversationId,
-                status: msg.outcome === 'cancelled' || msg.turn_status === 'stopped' ? 'stopped' : 'failed',
+                status: terminal?.outcome === 'cancelled' || terminal?.turn_status === 'stopped' ? 'stopped' : 'failed',
                 partialContent: capturedPartial,
                 errorMessage: msg.message ?? s.pendingTurn.errorMessage ?? null,
                 updatedAt: Date.now(),
               })
             }
             s.loadConversations()
-            const persistedPartial = msg.reason === 'judge_partial_timeout' && msg.conversation_id
+            const persistedPartial = terminal?.reason === 'judge_partial_timeout' && msg.conversation_id
+            if (terminal?.reason === 'judge_partial_timeout') {
+              s.setFusionPartial(true, msg.turn_id ?? activeTurnIdRef.current)
+            }
+            s.setFusionActive(false)
             if (persistedPartial && s.activeConversationId === msg.conversation_id) {
               void s.loadConversation(persistedPartial).catch(() => {})
             }
-            if (isViewingTurnConversation && msg.message) {
+            if (msg.type === 'error') console.error('[WS error]', msg.message)
+            if ((isViewingTurnConversation || msg.type === 'error') && msg.message) {
               s.showToast(msg.message, 'error', retryOptionsFor(retryRequestId))
-              if (!persistedPartial) s.addErrorMessage(msg.message)
+              if (isViewingTurnConversation && !persistedPartial) s.addErrorMessage(msg.message)
             }
             break
           }
@@ -556,16 +564,19 @@ export function useChat() {
         case 'artifact':
           s.handleArtifactEvent(msg)
           break
-        case 'fusion_start':
+        case 'fusion_start': {
           // Marca streaming cedo para bloquear reenvio e mostrar estado de ocupado
           // (antes o isStreaming só ligava no juiz — proposers pareciam "travados").
+          const turnKey = msg.turn_id ?? activeTurnIdRef.current
           s.setStreaming(true)
           s.setFusionActive(true)
           s.setFusionStatuses(
-            msg.models.map((m) => ({ model_id: m, provider_id: '', status: 'pending' as const }))
+            msg.models.map((m, idx) => ({ model_id: m, provider_id: '', status: 'pending' as const, position: idx })),
+            turnKey
           )
           s.setIsGenerating(false)
           break
+        }
         case 'fusion_phase':
           // Refining, proposers, grounding and judge stay in the inline timeline.
           s.startProcessStep({
@@ -576,19 +587,34 @@ export function useChat() {
           })
           break
         case 'fusion_status':
-          s.updateFusionStatus(msg.model_id, msg.status, msg.response, msg.confidence, msg.confidence_reason, (msg as any).original_model_id)
+          s.updateFusionStatus({
+            model_id: msg.model_id,
+            position: msg.position,
+            resolved_model_id: msg.resolved_model_id,
+            provider_id: msg.provider_id,
+            attempt: msg.attempt,
+            status: msg.status,
+            response: msg.response,
+            confidence: msg.confidence,
+            confidence_reason: msg.confidence_reason,
+            was_fallback: msg.was_fallback,
+            original_model_id: msg.original_model_id,
+            duration_ms: msg.duration_ms,
+            error_reason: msg.error_reason,
+            turn_id: msg.turn_id ?? activeTurnIdRef.current,
+          })
           break
         case 'fusion_judge_start':
-          s.setFusionJudgeModelId(msg.model_id)
+          s.setFusionJudgeModelId(msg.model_id, msg.provider_id, msg.turn_id ?? activeTurnIdRef.current)
           break
         case 'fusion_grounding':
-          s.updateFusionGrounding(msg.status, msg.queries, msg.found)
+          s.updateFusionGrounding(msg.status, msg.queries, msg.found, msg.turn_id ?? activeTurnIdRef.current)
           if (msg.queries?.length) {
             s.updateProcessStep('fusion-grounding', { subSteps: msg.queries })
           }
           break
         case 'fusion_refined_prompt':
-          s.setFusionRefinedPrompt(msg.prompt)
+          s.setFusionRefinedPrompt(msg.prompt, msg.turn_id ?? activeTurnIdRef.current)
           break
         case 'history_trimmed':
           s.showToast(
@@ -623,20 +649,6 @@ export function useChat() {
           s.showToast(dropText, 'info')
           break
         }
-        case 'error':
-          clearWatchdog()
-          if (!isGeneratingRef.current) return
-          isGeneratingRef.current = false
-          clearTurnBinding()
-          console.error('[WS error]', msg.message)
-          s.discardStreamDraft()
-          s.showToast(
-            msg.message,
-            'error',
-            retryOptionsFor(retryRequestId)
-          )
-          if (isViewingTurnConversation) s.addErrorMessage(msg.message)
-          break
       }
     }
 

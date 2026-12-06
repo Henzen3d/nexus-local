@@ -379,6 +379,38 @@ export function decodeChatFrame(raw: string): WSMessage | null {
       if (!stringList(obj.models)) return null
       return obj as unknown as WSMessage
 
+    case 'fusion_phase':
+      if (!nonEmptyString(obj.phase)) return null
+      return obj as unknown as WSMessage
+
+    case 'fusion_status': {
+      const validStatus =
+        obj.status === 'pending' ||
+        obj.status === 'running' ||
+        obj.status === 'done' ||
+        obj.status === 'error'
+      if (!nonEmptyString(obj.model_id) || !validStatus) return null
+      return {
+        ...obj,
+        ...(typeof obj.provider_id === 'string' ? { provider_id: obj.provider_id } : {}),
+        ...(typeof obj.position === 'number' && Number.isSafeInteger(obj.position) ? { position: obj.position } : {}),
+        ...(typeof obj.attempt === 'number' && Number.isFinite(obj.attempt) ? { attempt: obj.attempt } : {}),
+        ...(typeof obj.duration_ms === 'number' && Number.isFinite(obj.duration_ms) ? { duration_ms: obj.duration_ms } : {}),
+      } as unknown as WSMessage
+    }
+
+    case 'fusion_judge_start':
+      if (!nonEmptyString(obj.model_id)) return null
+      return obj as unknown as WSMessage
+
+    case 'fusion_grounding':
+      if (obj.status !== 'checking' && obj.status !== 'searching' && obj.status !== 'done') return null
+      return obj as unknown as WSMessage
+
+    case 'fusion_refined_prompt':
+      if (typeof obj.prompt !== 'string') return null
+      return obj as unknown as WSMessage
+
     case 'search_start':
       if (typeof obj.query !== 'string') return null
       return obj as unknown as WSMessage

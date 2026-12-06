@@ -96,6 +96,33 @@ class TokenBucket:
             wait_time = deficit / refill_rate if refill_rate > 0 else 5.0
             return False, wait_time
 
+    async def acquire_with_reserve(
+        self,
+        tokens: int = 1,
+        *,
+        min_remaining_after: float = 0.0,
+        is_sticky: bool = False,
+    ) -> Tuple[bool, float]:
+        """Consome tokens somente se restar ao menos ``min_remaining_after`` após o débito."""
+        if min_remaining_after <= 0.0:
+            return await self.acquire(tokens, is_sticky=is_sticky)
+        async with self._lock:
+            self._refill()
+            refill_rate = self.config.rpm / 60.0
+            if self._throttled:
+                recovery_threshold = (0.8 if is_sticky else 1.0) + min_remaining_after
+                if self.tokens < recovery_threshold:
+                    deficit = recovery_threshold - self.tokens
+                    wait_time = deficit / refill_rate if refill_rate > 0 else 5.0
+                    return False, wait_time
+                self._throttled = False
+            if (self.tokens - tokens) >= min_remaining_after:
+                self.tokens -= tokens
+                return True, 0.0
+            deficit = (min_remaining_after + tokens) - self.tokens
+            wait_time = deficit / refill_rate if refill_rate > 0 else 5.0
+            return False, wait_time
+
     async def on_rate_limit(self) -> None:
         """Aplica penalidade imediata ao receber HTTP 429 real da API."""
         async with self._lock:
@@ -131,6 +158,22 @@ class TokenBucketManager:
                 provider_id,
                 is_sticky,
             )
+        return allowed
+
+    async def consume_token_with_reserve(
+        self,
+        provider_id: str,
+        *,
+        min_remaining_after: float = 0.0,
+        is_sticky: bool = False,
+    ) -> bool:
+        """Consome 1 token preservando ``min_remaining_after`` para outro papel (ex.: Juiz)."""
+        bucket = self._buckets.get(provider_id.lower())
+        if not bucket:
+            return True
+        allowed, _ = await bucket.acquire_with_reserve(
+            1, min_remaining_after=min_remaining_after, is_sticky=is_sticky
+        )
         return allowed
 
     async def on_rate_limit(self, provider_id: str) -> None:

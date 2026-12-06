@@ -9,10 +9,12 @@ Testes unitários e de integração das tarefas T1 e T2 do plano de correção d
 """
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch, MagicMock
 
 import aiosqlite
+import httpx
 import pytest
 
 from backend.ranking.classifier import classify_failure, extract_structured_error
@@ -28,7 +30,7 @@ from backend.ranking.quota import (
     get_quota_status,
 )
 from backend.ranking.failover import resolve_model_with_failover
-from backend.providers.base import ProviderHTTPError, RateLimitError
+from backend.providers.base import OpenAICompatProvider, ProviderHTTPError, RateLimitError
 from backend.orchestration.resolve_request import stream_from_llm
 
 
@@ -271,7 +273,7 @@ from backend.tests.test_failover_ttft_sqlite import _make_two_model_db
 
 
 @pytest.mark.asyncio
-async def test_t1_invalid_request_terminates_cascade_immediately():
+async def test_t1_invalid_request_terminates_cascade_immediately(caplog):
     """
     T1.2: Requisição com schema/parâmetro comprovadamente inválido (INVALID_REQUEST)
     interrompe a cascata imediatamente sem tentar os demais candidatos com o mesmo payload.
@@ -282,28 +284,43 @@ async def test_t1_invalid_request_terminates_cascade_immediately():
         async def send_json(self, event):
             sent.append(event)
 
-    class BadSchemaProvider:
-        async def stream_chat(self, **kwargs):
-            if False:
-                yield ""
-            raise ProviderHTTPError(400, "HTTP 400 Bad Request: schema validation error in messages", provider="p1")
+    provider_calls = []
 
-    with patch("backend.orchestration.resolve_request.get_provider", return_value=BadSchemaProvider()):
-        result = await stream_from_llm(
-            ws=Socket(),
-            db=db,
-            conversation_id="conv-invalid-req",
-            user_id="u_t22",
-            model_id="p1/m1",
-            provider_id="p1",
-            history=[{"role": "user", "content": "teste"}],
-            turn_id="turn-invalid-req",
-        )
+    def reject(request):
+        provider_calls.append(json.loads(request.content))
+        return httpx.Response(400, json={"code": "invalid_type", "param": "messages[0].content",
+                                         "message": "Schema validation error: PRIVATE_USER_TEXT"})
+
+    provider = OpenAICompatProvider("PRIVATE_TEST_KEY", "https://example.invalid")
+    history = [{"role": "user", "content": [
+        {"type": "text", "text": "PRIVATE_PROMPT"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,PRIVATE_IMAGE"}},
+    ]}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(reject)) as client:
+        with patch("backend.providers.base.get_http_client", return_value=client), patch(
+            "backend.orchestration.resolve_request.get_provider", return_value=provider
+        ):
+            result = await stream_from_llm(
+                ws=Socket(), db=db, conversation_id="conv-invalid-req", user_id="u_t22",
+                model_id="p1/m1", provider_id="p1", history=history, turn_id="turn-invalid-req",
+            )
 
     assert result is None
+    assert len(provider_calls) == 1
     # Verifica que encerrou com motivo 'invalid_request'
     end_events = [e for e in sent if e.get("type") == "stream_end"]
     assert len(end_events) == 1
     assert end_events[0]["reason"] == "invalid_request"
     assert end_events[0]["outcome"] == "error"
+    assert "alternativo" not in end_events[0]["message"]
+    assert "http_status=400 provider_code=invalid_type provider_param=messages[0].content" in caplog.text
+    assert "detail_kind=schema_validation_error" in caplog.text
+    assert "action=stop_invalid_request candidate_attempt=1 generation_calls=1 alternative_models=0" in caplog.text
+    assert "messages=1 text_chars=14 images=1" in caplog.text
+    assert f"max_tokens={provider_calls[0]['max_tokens']} temperature={provider_calls[0]['temperature']}" in caplog.text
+    events = [r for r in caplog.records if "event=chat_provider_failure" in r.getMessage()]
+    assert len(events) == 1
+    assert (events[0].turn_id, events[0].conversation_id) == ("turn-invalid-req", "conv-invalid-req")
+    assert "PRIVATE_" not in caplog.text
+    assert "PRIVATE_" not in str(sent)
     await db.close()

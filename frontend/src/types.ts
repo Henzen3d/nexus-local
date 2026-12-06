@@ -142,8 +142,13 @@ export interface Message {
   created_at?: string
   fusion_statuses?: FusionStatusEntry[]
   fusion_judge_model_id?: string | null
+  fusion_judge_provider_id?: string | null
+  fusion_is_partial?: boolean
   fusion_grounding?: { status: 'checking' | 'searching' | 'done'; queries?: string[]; found?: boolean } | null
   fusion_refined_prompt?: string | null
+  fusion_phase?: string | null
+  turn_id?: string | null
+  request_id?: string | null
   artifact_id?: string
   artifact_title?: string
   artifact_type?: string
@@ -1253,12 +1258,29 @@ export type WSMessage =
   | { type: 'failover_notice'; original_model: string; fallback_model: string; reason: string }
   | { type: 'project_context_notice'; message: string; tokens_est: number; safe_input_tokens: number }
   | { type: 'project_context_debug'; project_id: string; debug: unknown; file_chunks: ProjectContextFileChunk[]; chat_chunks: ProjectContextChatChunk[]; tokens_est: number; trimmed: unknown; safe_input_tokens: number; system_tokens_est: number }
-  | { type: 'fusion_start'; models: string[] }
-  | { type: 'fusion_phase'; phase: 'refining' | 'proposers' | 'grounding' | 'judge' | string }
-  | { type: 'fusion_status'; model_id: string; provider_id: string; status: 'running' | 'done' | 'error'; response?: string; confidence?: FusionConfidence | null; confidence_reason?: string | null }
-  | { type: 'fusion_judge_start'; model_id: string }
-  | { type: 'fusion_grounding'; status: 'checking' | 'searching' | 'done'; queries?: string[]; found?: boolean }
-  | { type: 'fusion_refined_prompt'; prompt: string }
+  | { type: 'fusion_start'; models: string[]; turn_id?: string | null; conversation_id?: string | null }
+  | { type: 'fusion_phase'; phase: 'refining' | 'proposers' | 'grounding' | 'judge' | string; turn_id?: string | null; conversation_id?: string | null }
+  | {
+      type: 'fusion_status'
+      model_id: string
+      position?: number
+      resolved_model_id?: string
+      provider_id?: string
+      attempt?: number
+      status: FusionModelStatus
+      response?: string
+      confidence?: FusionConfidence | null
+      confidence_reason?: string | null
+      was_fallback?: boolean
+      original_model_id?: string | null
+      duration_ms?: number
+      error_reason?: string | null
+      turn_id?: string | null
+      conversation_id?: string | null
+    }
+  | { type: 'fusion_judge_start'; model_id: string; provider_id?: string; turn_id?: string | null; conversation_id?: string | null }
+  | { type: 'fusion_grounding'; status: 'checking' | 'searching' | 'done'; queries?: string[]; found?: boolean; turn_id?: string | null; conversation_id?: string | null }
+  | { type: 'fusion_refined_prompt'; prompt: string; turn_id?: string | null; conversation_id?: string | null }
   | { type: 'artifact'; id: string; artifact_type: 'html' | 'markdown' | 'svg' | 'code' | 'jsx'; title: string; conv_id: string; msg_id: string }
   | { type: 'search_start'; query: string }
   | { type: 'process_step_start'; id: string; step_type: ProcessStepType; title: string; detail?: string }
@@ -1353,11 +1375,18 @@ export type FusionConfidence = 'alta' | 'media' | 'baixa'
 
 export interface FusionStatusEntry {
   model_id: string
-  provider_id: string
+  provider_id?: string
   status: FusionModelStatus
   response?: string
   confidence?: FusionConfidence | null
   confidence_reason?: string | null
+  position?: number
+  resolved_model_id?: string
+  attempt?: number
+  was_fallback?: boolean
+  original_model_id?: string | null
+  duration_ms?: number
+  error_reason?: string | null
 }
 
 // ─── Fase 7: Arquitetura de Adapters ──────────────────────────────────────────

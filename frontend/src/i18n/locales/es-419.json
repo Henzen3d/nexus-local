@@ -658,7 +658,17 @@
     "webSearchTag": "web search",
     "judgeTag": "Judge",
     "refinedAs": "Interpreted as: \"{{prompt}}\"",
-    "parallelModels": "Parallel Models"
+    "parallelModels": "Parallel Models",
+    "fallbackTag": "respaldo",
+    "fallbackFrom": "Respaldo de {{model}}",
+    "attemptCount": "intento {{count}}",
+    "errorTimeout": "Tiempo agotado",
+    "errorRateLimit": "Límite de tasa",
+    "errorEmpty": "Respuesta vacía",
+    "errorAuth": "Error de autenticación",
+    "errorUnavailable": "No disponible",
+    "errorCancelled": "Cancelado",
+    "judgePartialTimeout": "Parcial (tiempo agotado)"
   },
   "admin": {
     "degraded": "Degradado",

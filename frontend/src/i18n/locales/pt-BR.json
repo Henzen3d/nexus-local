@@ -684,7 +684,17 @@
     "webSearchTag": "busca web",
     "judgeTag": "Juiz",
     "refinedAs": "Interpretado como: \"{{prompt}}\"",
-    "parallelModels": "Modelos Paralelos"
+    "parallelModels": "Modelos Paralelos",
+    "fallbackTag": "reserva",
+    "fallbackFrom": "Fallback de {{model}}",
+    "attemptCount": "{{count}}ª tent.",
+    "errorTimeout": "Tempo esgotado",
+    "errorRateLimit": "Limite de taxa",
+    "errorEmpty": "Resposta vazia",
+    "errorAuth": "Erro de autenticação",
+    "errorUnavailable": "Indisponível",
+    "errorCancelled": "Cancelado",
+    "judgePartialTimeout": "Parcial (tempo esgotado)"
   },
   "admin": {
     "degraded": "Degradado",

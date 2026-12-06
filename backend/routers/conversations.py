@@ -188,7 +188,7 @@ async def get_turn_status(
                 from backend.orchestration.persist_turn import chat_request_message_id
                 candidate_id = chat_request_message_id(current_user["id"], request_id, "assistant")
             async with db.execute(
-                "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+                "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant' AND COALESCE(turn_status, 'completed') = 'completed'",
                 (candidate_id, conv_id),
             ) as cur:
                 if await cur.fetchone():

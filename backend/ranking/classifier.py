@@ -76,7 +76,7 @@ def extract_structured_error(error: Any) -> Dict[str, Any]:
         except Exception:
             pass
 
-    err_obj = data.get("error", {})
+    err_obj = data.get("error", data)
     if isinstance(err_obj, dict):
         error_code = err_obj.get("code") or err_obj.get("type")
         error_type = err_obj.get("type")

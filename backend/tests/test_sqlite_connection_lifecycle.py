@@ -128,6 +128,43 @@ async def test_dashboard_read_routes_close_db_on_query_error(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("code,level", [(1012, "WARNING"), (1006, "WARNING"), (1000, "INFO")])
+async def test_websocket_disconnect_log(monkeypatch, caplog, code, level):
+    proxy_id = "a" * 32
+
+    class FakeSocket:
+        query_params = {"token": "PRIVATE_TOKEN"}
+        headers = {"x-request-id": proxy_id}
+        accept = AsyncMock()
+        send_json = AsyncMock()
+        receive_text = AsyncMock(side_effect=[
+            '{"message":"PRIVATE_MESSAGE","turn_id":"turn-42"}',
+            chat_router.WebSocketDisconnect(code, "PRIVATE_REASON"),
+        ])
+
+    monkeypatch.setattr(chat_router, "is_origin_allowed", lambda *args: True)
+    monkeypatch.setattr(chat_router, "resolve_token_user", AsyncMock(return_value={"id": "u-log"}))
+    monkeypatch.setattr(chat_router, "get_db", AsyncMock(return_value=SimpleNamespace(close=AsyncMock())))
+    monkeypatch.setattr(chat_router.proactive_service, "schedule_return_flush", lambda *args, **kwargs: None)
+    monkeypatch.setattr(chat_router, "_submit_supervised_turn", AsyncMock())
+    monkeypatch.setattr(chat_router.logger, "propagate", False)
+    chat_router.logger.addHandler(caplog.handler)
+    try:
+        caplog.set_level("INFO", logger=chat_router.logger.name)
+        await chat_router.websocket_chat(FakeSocket())
+    finally:
+        chat_router.logger.removeHandler(caplog.handler)
+    records = [r for r in caplog.records if "event=chat_ws_closed" in r.getMessage()]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelname == level and record.user_id == "u-log"
+    assert record.turn_id == "turn-42"
+    assert f"close_code={code} connected_ms=" in record.getMessage()
+    assert f"proxy_request_id={proxy_id}" in record.getMessage()
+    assert "PRIVATE_" not in record.getMessage()
+
+
+@pytest.mark.asyncio
 async def test_websocket_chat_unregisters_socket_when_get_db_fails(monkeypatch):
     registered: list[tuple[str, object]] = []
     unregistered: list[tuple[str, object]] = []

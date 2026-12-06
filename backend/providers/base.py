@@ -72,14 +72,49 @@ class RateLimitError(Exception):
         )
 
 
+def _chat_request_shape(payload: dict) -> str:
+    """Describe the submitted chat payload using only counts and known parameters."""
+    fields = ("model", "messages", "stream", "temperature", "max_tokens",
+              "reasoning_effort", "reasoning", "effort", "think", "response_format")
+    messages = payload["messages"]
+    text_chars = images = 0
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            text_chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, dict):
+                    if part.get("type") == "text" and isinstance(part.get("text"), str):
+                        text_chars += len(part["text"])
+                    elif part.get("type") == "image_url":
+                        images += 1
+    effort = payload.get("reasoning_effort", payload.get("effort"))
+    if isinstance(payload.get("reasoning"), dict):
+        effort = payload["reasoning"].get("effort")
+    if type(payload.get("think")) is bool:
+        effort = "on" if payload["think"] else "off"
+    if effort not in ("none", "off", "on", "minimal", "low", "medium", "high", "xhigh", "max"):
+        effort = "-"
+    max_tokens = payload.get("max_tokens")
+    temperature = payload.get("temperature")
+    return (
+        f"fields={','.join(field for field in fields if field in payload)} "
+        f"messages={len(messages)} text_chars={text_chars} images={images} "
+        f"max_tokens={max_tokens if type(max_tokens) is int else '-'} "
+        f"temperature={temperature if type(temperature) in (float, int) else '-'} effort={effort}"
+    )
+
+
 class ProviderHTTPError(RuntimeError):
     """
     Normalized HTTP error from an LLM provider adapter.
     Inherits RuntimeError for backward compatibility while exposing structured status_code.
     """
-    def __init__(self, status_code: int, message: str, provider: str | None = None):
+    def __init__(self, status_code: int, message: str, provider: str | None = None, *, request_shape: str | None = None):
         self.status_code = int(status_code)
         self.provider = provider
+        self.request_shape = request_shape
         super().__init__(message)
 
 
@@ -190,6 +225,7 @@ class OpenAICompatProvider(BaseProvider):
                         response.status_code,
                         f"Provider error {response.status_code}: {detail}",
                         provider=self.base_url,
+                        request_shape=_chat_request_shape(payload) if response.status_code in (400, 422) else None,
                     )
 
                 in_thinking = False
@@ -463,6 +499,7 @@ class CloudflareProvider(BaseProvider):
                         response.status_code,
                         f"Provider error {response.status_code}: {body.decode(errors='replace')}",
                         provider="cloudflare",
+                        request_shape=_chat_request_shape(payload) if response.status_code in (400, 422) else None,
                     )
 
                 async for line in response.aiter_lines():

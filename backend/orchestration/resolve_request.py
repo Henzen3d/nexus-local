@@ -11,11 +11,12 @@ import json
 import re
 import uuid
 import os
+import httpx
 from typing import TYPE_CHECKING, Any, Literal
 
 from backend.logging_config import get_logger
 from starlette.websockets import WebSocketDisconnect
-from backend.providers.base import RateLimitError
+from backend.providers.base import ProviderHTTPError, RateLimitError
 from backend.providers.registry import get_provider, get_model_name
 from backend.ranking import (
     resolve_model_with_failover,
@@ -101,28 +102,61 @@ def _build_cascade_debug_log(cascade_history: list[dict], main_msg: str) -> str:
     return "\n".join(lines)
 
 
-def build_cascade_error_summary(cascade_history: list[dict], main_msg: str) -> str:
-    """Mensagem humanizada para o USUÁRIO — nunca expõe model IDs, provider IDs ou erros técnicos."""
-    if not cascade_history:
+def build_cascade_error_summary(main_msg: str, *, alternative_models_tried: int) -> str:
+    """Resume apenas as alternativas que chegaram à geração, sem expor IDs."""
+    if alternative_models_tried == 0:
         return main_msg
-    n = len(cascade_history)
-    if n == 1:
-        return (
-            f"{main_msg}\n\n"
-            "Tentei um modelo alternativo, mas ele estava temporariamente indisponível. "
-            "Tente novamente em alguns instantes."
-        )
-    if n <= 3:
-        return (
-            f"{main_msg}\n\n"
-            f"Tentei {n} modelos alternativos, mas todos estavam temporariamente indisponíveis. "
-            "Tente novamente em alguns instantes."
-        )
-    return (
-        f"{main_msg}\n\n"
-        f"Tentei {n} modelos alternativos sem sucesso. Os servidores podem estar "
-        "sobrecarregados — tente novamente em alguns minutos."
-    )
+    if alternative_models_tried == 1:
+        return f"{main_msg}\n\nTentei um modelo alternativo sem sucesso."
+    return f"{main_msg}\n\nTentei {alternative_models_tried} modelos alternativos sem sucesso."
+
+
+_REQUEST_ERROR_CODES = {
+    "bad_request", "invalid_request", "invalid_request_error", "validation_error",
+    "schema_validation_error", "invalid_parameter", "unsupported_parameter",
+    "unknown_parameter", "missing_required_parameter", "invalid_type",
+    "context_length_exceeded", "invalid_value", "invalid_argument",
+}
+_REQUEST_ERROR_FIELDS = {
+    "model", "messages", "role", "content", "temperature", "max_tokens",
+    "max_completion_tokens", "stream", "top_p", "reasoning_effort", "thinking",
+    "thinking_config", "thinkingconfig", "reasoning", "effort", "think", "response_format",
+    "json_schema", "tools", "tool_choice", "tool_calls", "text", "type",
+    "stream_options", "image_url",
+}
+
+
+def _invalid_request_diagnostic(error: dict) -> tuple[str, str, str]:
+    """Projeta a rejeição em campos conhecidos. Provedores podem ecoar dados da conversa."""
+    code = "-"
+    for raw_code in (error.get("error_code"), error.get("error_type")):
+        if isinstance(raw_code, str) and raw_code.lower() in _REQUEST_ERROR_CODES:
+            code = raw_code.lower()
+            break
+
+    payload = error.get("payload") or {}
+    detail = payload.get("error", payload)
+    raw_field = detail.get("param") if isinstance(detail, dict) else None
+    field = "-"
+    if isinstance(raw_field, str) and len(raw_field) <= 96:
+        parts = re.sub(r"\[[0-9]{1,5}\]", "", raw_field.lower()).split(".")
+        if all(part in _REQUEST_ERROR_FIELDS for part in parts):
+            field = raw_field.lower()
+
+    message = str(error.get("error_message") or error.get("raw_message") or "").lower()
+    category = code if code in {
+        "unsupported_parameter", "missing_required_parameter", "context_length_exceeded", "schema_validation_error",
+    } else "-"
+    for label, pattern in (
+        ("unsupported_parameter", r"unsupported parameter|unknown parameter|unknown field|unrecognized (?:field|parameter)"),
+        ("missing_required_parameter", r"missing required|required (?:field|parameter)"),
+        ("context_length_exceeded", r"context length|context window|too many tokens"),
+        ("schema_validation_error", r"schema validation|json schema|invalid type"),
+    ):
+        if re.search(pattern, message):
+            category = label
+            break
+    return code, field, category
 
 
 async def send_and_persist_error(
@@ -137,12 +171,13 @@ async def send_and_persist_error(
     *,
     reason: str = "provider_error",
     outcome: Literal["error", "empty", "timeout", "cancelled"] = "error",
+    alternative_models_tried: int = 0,
 ):
     # Log técnico completo para diagnóstico do backend (nunca enviado ao frontend)
     if cascade_history:
         logger.warning(
             _build_cascade_debug_log(cascade_history, main_msg),
-            extra={"conversation_id": conversation_id},
+            extra={"conversation_id": conversation_id, "turn_id": turn_id},
         )
 
     # Fix failover: limpa qualquer rascunho de stream residual no frontend antes
@@ -154,7 +189,7 @@ async def send_and_persist_error(
     except Exception:
         pass
 
-    summary = build_cascade_error_summary(cascade_history, main_msg)
+    summary = build_cascade_error_summary(main_msg, alternative_models_tried=alternative_models_tried)
     try:
         err_payload: dict[str, Any] = {
             "type": "error",
@@ -352,6 +387,7 @@ async def stream_from_llm(
     full_response = ""
     vision_relay_retry_done = False
     attempted_model_ids: set[str] = set()
+    alternative_model_ids_tried: set[str] = set()
     stream_started = False
     next_failover_reason = "rate_limit"
     tokens_flushed_to_client = False
@@ -367,6 +403,22 @@ async def stream_from_llm(
     turn_failover_recovery_ms: float | None = None
     first_token_elapsed_ms: float | None = None
     effort_compat_retries = 0
+    generation_calls = 0
+    generation_started: float | None = None
+
+    def log_provider_failure(exc: Exception, status: int | None, action: str, stage: str, structured: dict) -> None:
+        code, field, category = _invalid_request_diagnostic(structured)
+        elapsed_ms = round((time.monotonic() - generation_started) * 1000) if generation_started is not None else "-"
+        shape = exc.request_shape if isinstance(exc, ProviderHTTPError) else None
+        logger.warning(
+            "event=chat_provider_failure model=%s provider=%s http_status=%s provider_code=%s provider_param=%s "
+            "detail_kind=%s stage=%s action=%s candidate_attempt=%d generation_calls=%d "
+            "alternative_models=%d call_elapsed_ms=%s retry_after_s=%s exception_type=%s %s",
+            current_model_id, current_provider_id, status if isinstance(status, int) else "-", code, field,
+            category, stage, action, attempt, generation_calls, len(alternative_model_ids_tried),
+            elapsed_ms, exc.retry_after if isinstance(exc, RateLimitError) and type(exc.retry_after) is int else "-",
+            type(exc).__name__, shape or "fields=unavailable", extra={"conversation_id": conversation_id, "turn_id": turn_id},
+        )
 
     async def fail_turn(
         message: str,
@@ -383,6 +435,7 @@ async def stream_from_llm(
         await send_and_persist_error(
             ws, db, conversation_id, message, cascade_history, model, provider,
             turn_id=turn_id, reason=reason, outcome=outcome,
+            alternative_models_tried=len(alternative_model_ids_tried),
         )
 
     def can_retry() -> bool:
@@ -405,6 +458,8 @@ async def stream_from_llm(
             return None
 
         attempt += 1
+        generation_started = None
+        is_committed = False
         full_response = ""
         if tokens_flushed_to_client:
             # Fix failover: se o modelo anterior já emitiu tokens ao cliente e falhou,
@@ -659,7 +714,6 @@ async def stream_from_llm(
             stream_ttft_timeout = max(0.5, min(max_ttft, remaining_budget))
             first_token_received = False
             first_token_elapsed_ms = None
-            is_committed = False
             candidate_response = ""
             measurement_attempt = attempt + effort_compat_retries
 
@@ -670,6 +724,7 @@ async def stream_from_llm(
             ) -> tuple[str, bool, float | None, bool]:
                 """Consumidor único de stream (usado pela tentativa normal e pelo retry sem esforço)."""
                 nonlocal tokens_flushed_to_client, client_ttft_recorded, is_committed
+                nonlocal generation_calls, generation_started
                 nonlocal turn_first_send_ms, turn_precommit_hold_ms, turn_failover_recovery_ms
 
                 is_committed = False
@@ -785,6 +840,10 @@ async def stream_from_llm(
                         pass
 
                 try:
+                    if current_model_id != original_model_id:
+                        alternative_model_ids_tried.add(current_model_id)
+                    generation_calls += 1
+                    generation_started = time.monotonic()
                     stream_iter = provider.stream_chat(model=model_name, messages=history, **call_kwargs).__aiter__()
 
                     async def _ttft_heartbeat():
@@ -955,6 +1014,9 @@ async def stream_from_llm(
                     )
                     if not compatibility_error or is_committed or effort_compat_retries or not can_retry():
                         raise
+                    from backend.ranking.classifier import extract_structured_error
+                    rejected = extract_structured_error(exc)
+                    log_provider_failure(exc, rejected["status_code"], "retry_without_effort", "pre_stream", rejected)
                     effort_compat_retries += 1
                     measurement_attempt += 1
                     await ws.send_json({
@@ -1209,13 +1271,16 @@ async def stream_from_llm(
             raise
         except (WebSocketDisconnect, ConnectionResetError, BrokenPipeError) as ws_err:
             logger.info(
-                "Conexão do cliente perdida durante streaming no modelo '%s' (provedor '%s'): %s. Encerrando sem penalizar modelo nem failover.",
-                current_model_id, current_provider_id, ws_err,
+                "event=chat_stream_disconnected model=%s provider=%s close_code=%s exception_type=%s",
+                current_model_id, current_provider_id,
+                ws_err.code if isinstance(ws_err, WebSocketDisconnect) else "-", type(ws_err).__name__,
+                extra={"conversation_id": conversation_id, "turn_id": turn_id},
             )
             if request_context and hasattr(request_context, "set_memo"):
                 request_context.set_memo("turn_disconnect_status", "incomplete")
             return None
         except RateLimitError as e:
+            log_provider_failure(e, 429, "rate_limit", "mid_stream" if is_committed else "pre_stream", {})
             next_failover_reason = getattr(e, "failover_reason", None) or "rate_limit"
             from backend.ranking.token_bucket import token_bucket_manager
             await token_bucket_manager.on_rate_limit(current_provider_id)
@@ -1304,6 +1369,9 @@ async def stream_from_llm(
             scope = classification["scope"]
             reason = classification["reason"]
             cooldown = classification.get("cooldown", 0)
+            if isinstance(http_status, int) or isinstance(e, httpx.RequestError) or outcome == "INVALID_REQUEST":
+                action = "stop_invalid_request" if outcome == "INVALID_REQUEST" else reason
+                log_provider_failure(e, http_status, action, stage, structured)
 
             # T2.1: Credencial-level quarantine para 402 (quota) e 401/403 (auth_failure)
             if outcome in ("QUOTA_402", "AUTH_401_403") or reason in ("quota_exhausted", "auth_failure"):
@@ -1457,10 +1525,6 @@ async def stream_from_llm(
 
             # T1.2: Requisição Inválida (scope=request, cooldown=0) — aborta cascata com o mesmo payload
             if outcome == "INVALID_REQUEST" or scope == "request":
-                logger.warning(
-                    "Requisição inválida (HTTP 400 schema/payload) no modelo '%s' (provedor '%s'): %s. Interrompendo cascata.",
-                    current_model_id, current_provider_id, classification.get("status_message"),
-                )
                 from backend.ranking.health_registry import health_registry
                 health_registry.record_failure(current_model_id, current_provider_id, "INVALID_REQUEST", stage=stage)
                 cascade_history.append({

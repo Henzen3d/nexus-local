@@ -16,7 +16,7 @@ from backend.database import (
     upsert_chat_turn_state,
     save_chat_turn_partial,
 )
-from backend.fusion.orchestrator import executar_fusion
+from backend.fusion.orchestrator import executar_fusion, load_fusion_runtime_snapshot
 from backend.logging_config import configure_logging, get_logger
 from backend.memory import extract_user_memory_background
 from backend.proactive import delivery as proactive_delivery
@@ -306,10 +306,12 @@ async def websocket_chat(ws: WebSocket):
                 user_message = "(arquivo anexado)"
 
             try:
+                turn_accepted_at = time.perf_counter()
                 await _submit_supervised_turn(
                     ws, db, req, user, conversation_id, user_message, model_id,
                     provider_id, bypass_cache, attachment_ids, request_project_id,
                     project_context_debug, use_memory, fusion_mode, voice_mode,
+                    turn_accepted_at=turn_accepted_at,
                 )
             except WebSocketDisconnect:
                 raise
@@ -378,6 +380,7 @@ async def _submit_supervised_turn(
     ws, db, req, user, conversation_id, user_message, model_id,
     provider_id, bypass_cache, attachment_ids, request_project_id,
     project_context_debug, use_memory, fusion_mode, voice_mode: bool = False,
+    *, turn_accepted_at: float | None = None,
 ):
     """Valida, persiste a solicitação aceita e executa o turno em tarefa supervisionada."""
     user_id = user["id"]
@@ -404,7 +407,7 @@ async def _submit_supervised_turn(
         if saved_conv:
             asst_det_id = chat_request_message_id(user_id, request_id, "assistant")
             async with db.execute(
-                "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+                "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant' AND COALESCE(turn_status, 'completed') = 'completed'",
                 (asst_det_id, saved_conv),
             ) as cur:
                 existing_answer = await cur.fetchone()
@@ -451,6 +454,7 @@ async def _submit_supervised_turn(
                 provider_id, bypass_cache, attachment_ids, request_project_id,
                 project_context_debug, use_memory, fusion_mode, voice_mode,
                 turn=turn_guard, active_turn=active_turn,
+                turn_accepted_at=turn_accepted_at,
             )
         finally:
             await turn_db.close()
@@ -515,10 +519,11 @@ async def _run_turn(
     project_context_debug, use_memory, fusion_mode, voice_mode: bool = False,
     *, turn: "proactive_service.TurnGuard | None" = None,
     active_turn: Any | None = None,
+    turn_accepted_at: float | None = None,
 ):
     user_id = user["id"]
     turn_id = parse_turn_id(req.get("turn_id"))
-    process_started_at = time.perf_counter()
+    process_started_at = turn_accepted_at if turn_accepted_at is not None else time.perf_counter()
     is_auto = (model_id == "auto" or not model_id)
     auto_route_decision = None
 
@@ -735,7 +740,7 @@ async def _run_turn(
 
     if saved_conversation_id:
         async with db.execute(
-            "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
+            "SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant' AND COALESCE(turn_status, 'completed') = 'completed'",
             (request_ids["assistant"], conversation_id),
         ) as cursor:
             existing_answer = await cursor.fetchone()
@@ -754,6 +759,44 @@ async def _run_turn(
                 message_id=existing_answer[0], conversation_id=conversation_id,
                 turn_id=turn_id, finish_reason="already_completed",
             ))
+            return
+
+    # ── Validação antecipada do Modo Fusion (F-02) ──────────────────────────
+    # Lê Juiz, flag enabled e painel em uma única fotografia SQLite ANTES de
+    # qualquer triagem externa, busca na web ou geração.
+    fusion_snapshot = None
+    if fusion_mode:
+        fusion_snapshot = await load_fusion_runtime_snapshot(db)
+        if not fusion_snapshot.is_valid:
+            err_reason = fusion_snapshot.error_reason or "fusion_unconfigured"
+            err_msg = fusion_snapshot.error_message or "Modo Fusion indisponível."
+            if request_id:
+                await upsert_chat_turn_state(
+                    db,
+                    user_id=user_id,
+                    request_id=request_id,
+                    conversation_id=conversation_id,
+                    project_id=request_project_id,
+                    status="failed",
+                    error_message=err_msg,
+                    model_id=model_id,
+                    provider_id=provider_id,
+                )
+            await ws.send_json({
+                "type": "error",
+                "message": err_msg,
+                **({"turn_id": turn_id} if turn_id else {}),
+            })
+            await ws.send_json(
+                build_stream_end_failure(
+                    reason=err_reason,
+                    outcome="error",
+                    conversation_id=conversation_id,
+                    turn_id=turn_id,
+                    finish_reason="error",
+                    message=err_msg,
+                )
+            )
             return
 
     # ── Pré-Router & Triage Agent (Arquitetura de Triagem em Dois Estágios) ───
@@ -1287,62 +1330,13 @@ async def _run_turn(
             turn_id=turn_id,
             fallback_requirements=fallback_requirements,
             assistant_message_id=request_ids.get("assistant"),
+            turn_accepted_at=process_started_at,
+            request_id=request_id,
+            fusion_snapshot=fusion_snapshot,
+            active_turn=active_turn,
+            active_project_id=active_project_id,
+            use_memory=bool(use_memory),
         )
-        if request_id and request_ids.get("assistant"):
-            async with db.execute(
-                "SELECT content FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'",
-                (request_ids["assistant"], conversation_id),
-            ) as fcur:
-                frow = await fcur.fetchone()
-            if frow:
-                await upsert_chat_turn_state(
-                    db,
-                    user_id=user_id,
-                    request_id=request_id,
-                    conversation_id=conversation_id,
-                    project_id=active_project_id,
-                    user_message_id=user_msg_id,
-                    assistant_message_id=request_ids["assistant"],
-                    status="completed",
-                    partial_content=frow[0] or "",
-                    model_id=model_id,
-                    provider_id=provider_id,
-                    commit=False,
-                )
-                if active_project_id:
-                    await enqueue_background_job(
-                        db,
-                        job_type="project_turn_index",
-                        user_id=user_id,
-                        conversation_id=conversation_id,
-                        project_id=active_project_id,
-                        user_message_id=user_msg_id,
-                        assistant_message_id=request_ids["assistant"],
-                        request_id=request_id,
-                        commit=False,
-                    )
-                if user and "id" in user and use_memory:
-                    from backend.memory import _read_profile_memory_state
-                    mem_on, mem_epoch = await _read_profile_memory_state(db, user_id)
-                    if mem_on:
-                        await enqueue_background_job(
-                            db,
-                            job_type="memory_extract",
-                            user_id=user_id,
-                            conversation_id=conversation_id,
-                            project_id=active_project_id,
-                            user_message_id=user_msg_id,
-                            assistant_message_id=request_ids["assistant"],
-                            request_id=request_id,
-                            model_id=model_id,
-                            provider_id=provider_id,
-                            memory_epoch=mem_epoch,
-                            commit=False,
-                        )
-                await db.commit()
-                if active_turn is not None:
-                    active_turn.completed_committed = True
-                wake_background_worker()
         return
 
     # ── Resolve: cache or LLM com failover & parâmetros adaptativos ──

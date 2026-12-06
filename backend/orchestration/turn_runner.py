@@ -68,11 +68,120 @@ class TurnDeliveryAdapter:
         self.stream_started: bool = False
         self.partial_text: str = ""
         self.terminal_event: Optional[dict[str, Any]] = None
+        self.fusion_models: Optional[list[str]] = None
+        self.fusion_statuses: dict[Any, dict[str, Any]] = {}
+        self.fusion_phase_event: Optional[dict[str, Any]] = None
+        self.fusion_grounding_event: Optional[dict[str, Any]] = None
+        self.fusion_refined_prompt_event: Optional[dict[str, Any]] = None
+        self.fusion_judge_start_event: Optional[dict[str, Any]] = None
         self._lock = asyncio.Lock()
 
     @property
     def has_subscribers(self) -> bool:
         return bool(self._subscribers)
+
+    _MAX_FUSION_POSITIONS = 32
+
+    def _record_fusion_event(self, etype: Optional[str], event: dict[str, Any]) -> None:
+        if etype == "fusion_start":
+            models = event.get("models")
+            self.fusion_models = list(models)[: self._MAX_FUSION_POSITIONS] if isinstance(models, list) else []
+            self.fusion_statuses = {}
+            self.fusion_phase_event = None
+            self.fusion_grounding_event = None
+            self.fusion_refined_prompt_event = None
+            self.fusion_judge_start_event = None
+        elif etype == "fusion_phase":
+            self.fusion_phase_event = {
+                "type": "fusion_phase",
+                "phase": event.get("phase"),
+            }
+        elif etype == "fusion_refined_prompt":
+            self.fusion_refined_prompt_event = {
+                "type": "fusion_refined_prompt",
+                "prompt": event.get("prompt", ""),
+            }
+        elif etype == "fusion_grounding":
+            self.fusion_grounding_event = {
+                "type": "fusion_grounding",
+                "status": event.get("status"),
+                **({"queries": list(event["queries"])[:20]} if isinstance(event.get("queries"), list) else {}),
+                **({"found": event["found"]} if "found" in event else {}),
+            }
+        elif etype == "fusion_judge_start":
+            self.fusion_judge_start_event = {
+                "type": "fusion_judge_start",
+                "model_id": event.get("model_id"),
+                **({"provider_id": event["provider_id"]} if event.get("provider_id") is not None else {}),
+            }
+        elif etype == "fusion_status":
+            pos = event.get("position")
+            model_id = event.get("model_id")
+            orig_id = event.get("original_model_id")
+            if isinstance(pos, int):
+                key: Any = ("pos", pos)
+            elif orig_id and ("model", orig_id) in self.fusion_statuses:
+                key = ("model", orig_id)
+            else:
+                key = ("model", orig_id or model_id)
+            if key not in self.fusion_statuses and len(self.fusion_statuses) >= self._MAX_FUSION_POSITIONS:
+                return
+            snapshot_entry: dict[str, Any] = {
+                "type": "fusion_status",
+                "model_id": model_id,
+                "status": event.get("status"),
+            }
+            for field_name in (
+                "position",
+                "resolved_model_id",
+                "provider_id",
+                "attempt",
+                "response",
+                "confidence",
+                "confidence_reason",
+                "was_fallback",
+                "original_model_id",
+                "duration_ms",
+                "error_reason",
+            ):
+                if field_name in event:
+                    snapshot_entry[field_name] = event[field_name]
+            self.fusion_statuses[key] = snapshot_entry
+
+    def _build_fusion_replay(self) -> list[dict[str, Any]]:
+        if self.fusion_models is None and not self.fusion_statuses:
+            return []
+        frames: list[dict[str, Any]] = []
+        if self.fusion_models is not None:
+            frames.append({
+                "type": "fusion_start",
+                "models": list(self.fusion_models),
+            })
+        else:
+            derived_models = [
+                str(st.get("original_model_id") or st.get("model_id") or "")
+                for st in self.fusion_statuses.values()
+                if st.get("original_model_id") or st.get("model_id")
+            ]
+            frames.append({
+                "type": "fusion_start",
+                "models": derived_models,
+            })
+        if self.fusion_refined_prompt_event is not None:
+            frames.append(dict(self.fusion_refined_prompt_event))
+        ordered_statuses = sorted(
+            self.fusion_statuses.values(),
+            key=lambda st: (0, st["position"]) if isinstance(st.get("position"), int) else (1, 0),
+        )
+        for st in ordered_statuses:
+            frames.append(dict(st))
+        if self.fusion_grounding_event is not None:
+            frames.append(dict(self.fusion_grounding_event))
+        if self.fusion_phase_event is not None:
+            frames.append(dict(self.fusion_phase_event))
+        if self.fusion_judge_start_event is not None:
+            frames.append(dict(self.fusion_judge_start_event))
+        return frames
 
     async def attach(self, ws: Any, turn_id: Optional[str] = None) -> None:
         """Anexa (ou reanexa) um WebSocket ao turno em andamento, sincronizando estado parcial."""
@@ -89,6 +198,7 @@ class TurnDeliveryAdapter:
                     "user_message_id": self.user_message_id,
                     "status": "streaming",
                 })
+            replay.extend(self._build_fusion_replay())
             if self.stream_started and self.conversation_id:
                 replay.append({
                     "type": "stream_start",
@@ -136,6 +246,15 @@ class TurnDeliveryAdapter:
                 self.partial_text += event["content"]
             elif etype == "stream_end":
                 self.terminal_event = dict(event)
+            elif etype in (
+                "fusion_start",
+                "fusion_phase",
+                "fusion_status",
+                "fusion_judge_start",
+                "fusion_grounding",
+                "fusion_refined_prompt",
+            ):
+                self._record_fusion_event(etype, event)
 
             dead: list[Any] = []
             for sub_ws, sub_turn_id in list(self._subscribers.items()):

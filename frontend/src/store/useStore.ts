@@ -307,6 +307,8 @@ interface AppState {
   // Fusion
   fusionMode: boolean
   fusionActive: boolean
+  activeFusionMessageId: string | null
+  activeFusionTurnKey: string | null
 
   // Web Search
   webSearchActive: boolean
@@ -385,11 +387,20 @@ interface AppState {
   updateCacheSettings: (data: Partial<CacheSettings>) => Promise<void>
   setFusionMode: (v: boolean) => void
   setFusionActive: (v: boolean) => void
-  setFusionStatuses: (statuses: FusionStatusEntry[]) => void
-  updateFusionStatus: (modelId: string, status: FusionStatusEntry['status'], response?: string, confidence?: FusionStatusEntry['confidence'], confidenceReason?: string | null, originalModelId?: string | null) => void
-  setFusionJudgeModelId: (id: string | null) => void
-  updateFusionGrounding: (status: 'checking' | 'searching' | 'done', queries?: string[], found?: boolean) => void
-  setFusionRefinedPrompt: (prompt: string) => void
+  setFusionStatuses: (statuses: FusionStatusEntry[], turnKey?: string | null) => void
+  updateFusionStatus: (
+    modelOrPayload: string | (Partial<FusionStatusEntry> & { model_id: string; status: FusionStatusEntry['status']; turn_id?: string | null }),
+    status?: FusionStatusEntry['status'],
+    response?: string,
+    confidence?: FusionStatusEntry['confidence'],
+    confidenceReason?: string | null,
+    originalModelId?: string | null,
+    turnKey?: string | null
+  ) => void
+  setFusionJudgeModelId: (id: string | null, providerId?: string | null, turnKey?: string | null) => void
+  setFusionPartial: (isPartial: boolean, turnKey?: string | null) => void
+  updateFusionGrounding: (status: 'checking' | 'searching' | 'done', queries?: string[], found?: boolean, turnKey?: string | null) => void
+  setFusionRefinedPrompt: (prompt: string, turnKey?: string | null) => void
   setActiveArtifact: (a: Artifact | null) => void
   setArtifactPanelOpen: (open: boolean) => void
   /**
@@ -569,6 +580,8 @@ export const useStore = create<AppState>((set, get) => {
       isStreaming: false,
       isGenerating: false,
       fusionActive: false,
+      activeFusionMessageId: null as string | null,
+      activeFusionTurnKey: null as string | null,
       processSteps: [] as ProcessStep[],
       processStartedAt: null as number | null,
       lastAutoRouteDecision: null as AutoRouteDecisionInfo | null,
@@ -787,6 +800,8 @@ export const useStore = create<AppState>((set, get) => {
   cacheSettings: null,
   fusionMode: false,
   fusionActive: false,
+  activeFusionMessageId: null,
+  activeFusionTurnKey: null,
   webSearchActive: false,
   activeArtifact: null,
   artifactPanelOpen: false,
@@ -1030,11 +1045,13 @@ export const useStore = create<AppState>((set, get) => {
   reconcilePendingTurn: async () => {
     const uid = get().user?.id
     if (!uid) return
-    const snap = get().pendingTurn || loadPendingTurn(uid)
+    const initialPending = get().pendingTurn
+    const snap = initialPending || loadPendingTurn(uid)
     if (!snap || !snap.request?.request_id) return
     if (get().isStreaming || get().isGenerating) return
     try {
       const serverStatus = await api.getTurnStatus(snap.request.request_id)
+      if (get().user?.id !== uid || get().pendingTurn !== initialPending) return
       const outcome = reconcilePendingTurnWithServer(snap, serverStatus)
       if (outcome.action === 'completed_reload') {
         stopPendingTurnPolling()
@@ -1049,6 +1066,7 @@ export const useStore = create<AppState>((set, get) => {
         }
         return
       }
+      if (snap.status === 'failed' && (outcome.status === 'streaming' || !serverStatus?.found)) return
       const nextSnap: PendingTurnSnapshot = {
         ...snap,
         conversationId: outcome.conversationId,
@@ -1077,7 +1095,7 @@ export const useStore = create<AppState>((set, get) => {
       }
     } catch {
       /* backend indisponível no boot — preserva snapshot local e mantém retry se estava streaming */
-      if (snap.status === 'streaming') {
+      if (snap.status === 'streaming' && get().user?.id === uid && get().pendingTurn === initialPending) {
         get().schedulePendingTurnPoll(snap.request.request_id)
       }
     }
@@ -1646,6 +1664,8 @@ export const useStore = create<AppState>((set, get) => {
       isStreaming: false,
       isGenerating: true,
       fusionActive: false,
+      activeFusionMessageId: null,
+      activeFusionTurnKey: null,
       processSteps: [],
       processStartedAt: null,
       lastAutoRouteDecision: null,
@@ -1871,6 +1891,8 @@ export const useStore = create<AppState>((set, get) => {
       isStreaming: false,
       isGenerating: false,
       fusionActive: false,
+      activeFusionMessageId: null,
+      activeFusionTurnKey: null,
       processSteps: [],
       processStartedAt: null,
       lastAutoRouteDecision: null,
@@ -2313,82 +2335,183 @@ export const useStore = create<AppState>((set, get) => {
   setFusionMode: (v: boolean) => set({ fusionMode: v }),
   setFusionActive: (v: boolean) => set({ fusionActive: v }),
   setWebSearchActive: (v: boolean) => set({ webSearchActive: v }),
-  setFusionStatuses: (statuses: FusionStatusEntry[]) => {
-    const msg: Message = {
-      id: `fusion-${Date.now()}`,
-      role: 'fusion_status',
-      content: '',
-      fusion_statuses: statuses,
-      fusion_judge_model_id: null,
-    }
-    set((s) => ({
-      messages: [...s.messages, msg],
-    }))
-  },
-  updateFusionStatus: (modelId: string, status: FusionStatusEntry['status'], response?: string, confidence?: FusionStatusEntry['confidence'], confidenceReason?: string | null, originalModelId?: string | null) => {
+  setFusionStatuses: (statuses: FusionStatusEntry[], turnKey?: string | null) => {
     set((s) => {
-      const idx = [...s.messages].reverse().findIndex((m) => m.role === 'fusion_status')
-      if (idx === -1) return {}
-      const actualIdx = s.messages.length - 1 - idx
-      const updatedMessages = [...s.messages]
-      const msg = updatedMessages[actualIdx]
-      if (msg.fusion_statuses) {
-        updatedMessages[actualIdx] = {
-          ...msg,
-          fusion_statuses: msg.fusion_statuses.map((fs) =>
-            (fs.model_id === modelId || (originalModelId && fs.model_id === originalModelId))
-              ? {
-                  ...fs,
-                  status,
-                  ...(response !== undefined ? { response } : {}),
-                  ...(confidence !== undefined ? { confidence } : {}),
-                  ...(confidenceReason !== undefined ? { confidence_reason: confidenceReason } : {}),
-                }
-              : fs
-          ),
+      const effectiveKey = turnKey || s.activeStreamTurnId || null
+      const cardId = effectiveKey ? `fusion-${effectiveKey}` : `fusion-${Date.now()}`
+      const existingIdx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === cardId))
+        : -1
+      const normalized = statuses.map((entry, idx) => ({
+        ...entry,
+        position: entry.position ?? idx,
+      }))
+      if (existingIdx !== -1) {
+        const updatedMessages = [...s.messages]
+        updatedMessages[existingIdx] = {
+          ...updatedMessages[existingIdx],
+          fusion_statuses: normalized,
+          fusion_judge_model_id: null,
+          fusion_judge_provider_id: null,
+          fusion_is_partial: false,
+          fusion_grounding: null,
+          fusion_refined_prompt: null,
+        }
+        return {
+          messages: updatedMessages,
+          activeFusionMessageId: updatedMessages[existingIdx].id,
+          activeFusionTurnKey: effectiveKey,
         }
       }
-      return { messages: updatedMessages }
+      const msg: Message = {
+        id: cardId,
+        role: 'fusion_status',
+        content: '',
+        turn_id: effectiveKey,
+        fusion_statuses: normalized,
+        fusion_judge_model_id: null,
+        fusion_judge_provider_id: null,
+        fusion_is_partial: false,
+      }
+      return {
+        messages: [...s.messages, msg],
+        activeFusionMessageId: msg.id,
+        activeFusionTurnKey: effectiveKey,
+      }
     })
   },
-  setFusionJudgeModelId: (id: string | null) => {
+  updateFusionStatus: (
+    modelOrPayload: string | (Partial<FusionStatusEntry> & { model_id: string; status: FusionStatusEntry['status']; turn_id?: string | null }),
+    statusArg?: FusionStatusEntry['status'],
+    responseArg?: string,
+    confidenceArg?: FusionStatusEntry['confidence'],
+    confidenceReasonArg?: string | null,
+    originalModelIdArg?: string | null,
+    turnKeyArg?: string | null
+  ) => {
+    const payload = typeof modelOrPayload === 'string'
+      ? {
+          model_id: modelOrPayload,
+          status: statusArg!,
+          response: responseArg,
+          confidence: confidenceArg,
+          confidence_reason: confidenceReasonArg,
+          original_model_id: originalModelIdArg,
+          turn_id: turnKeyArg,
+        }
+      : modelOrPayload
     set((s) => {
-      const idx = [...s.messages].reverse().findIndex((m) => m.role === 'fusion_status')
+      const effectiveKey = payload.turn_id ?? s.activeFusionTurnKey ?? s.activeStreamTurnId
+      const idx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === `fusion-${effectiveKey}`))
+        : (s.activeFusionMessageId
+            ? s.messages.findIndex((m) => m.role === 'fusion_status' && m.id === s.activeFusionMessageId)
+            : -1)
       if (idx === -1) return {}
-      const actualIdx = s.messages.length - 1 - idx
       const updatedMessages = [...s.messages]
-      updatedMessages[actualIdx] = {
-        ...updatedMessages[actualIdx],
-        fusion_judge_model_id: id,
+      const msg = updatedMessages[idx]
+      const currentStatuses = msg.fusion_statuses || []
+      const matchIndex = currentStatuses.findIndex((fs, posIdx) => {
+        if (typeof payload.position === 'number') {
+          return (fs.position ?? posIdx) === payload.position
+        }
+        return (
+          fs.model_id === payload.model_id ||
+          (payload.original_model_id && (fs.model_id === payload.original_model_id || fs.original_model_id === payload.original_model_id))
+        )
+      })
+      const mergeEntry = (base: FusionStatusEntry): FusionStatusEntry => ({
+        ...base,
+        model_id: payload.model_id,
+        status: payload.status,
+        ...(payload.position !== undefined ? { position: payload.position } : {}),
+        ...(payload.resolved_model_id !== undefined ? { resolved_model_id: payload.resolved_model_id } : {}),
+        ...(payload.provider_id !== undefined ? { provider_id: payload.provider_id } : {}),
+        ...(payload.attempt !== undefined ? { attempt: payload.attempt } : {}),
+        ...(payload.response !== undefined ? { response: payload.response } : {}),
+        ...(payload.confidence !== undefined ? { confidence: payload.confidence } : {}),
+        ...(payload.confidence_reason !== undefined ? { confidence_reason: payload.confidence_reason } : {}),
+        ...(payload.was_fallback !== undefined ? { was_fallback: payload.was_fallback } : {}),
+        ...(payload.original_model_id !== undefined ? { original_model_id: payload.original_model_id } : {}),
+        ...(payload.duration_ms !== undefined ? { duration_ms: payload.duration_ms } : {}),
+        ...(payload.error_reason !== undefined ? { error_reason: payload.error_reason } : {}),
+      })
+      const nextStatuses = matchIndex !== -1
+        ? currentStatuses.map((fs, i) => (i === matchIndex ? mergeEntry(fs) : fs))
+        : [...currentStatuses, mergeEntry({ model_id: payload.model_id, provider_id: payload.provider_id || '', status: payload.status })]
+      updatedMessages[idx] = {
+        ...msg,
+        fusion_statuses: nextStatuses,
       }
       return { messages: updatedMessages }
     })
   },
-  updateFusionGrounding: (status: 'checking' | 'searching' | 'done', queries?: string[], found?: boolean) => {
+  setFusionJudgeModelId: (id: string | null, providerId?: string | null, turnKey?: string | null) => {
     set((s) => {
-      const idx = [...s.messages].reverse().findIndex((m) => m.role === 'fusion_status')
+      const effectiveKey = turnKey ?? s.activeFusionTurnKey ?? s.activeStreamTurnId
+      const idx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === `fusion-${effectiveKey}`))
+        : (s.activeFusionMessageId
+            ? s.messages.findIndex((m) => m.role === 'fusion_status' && m.id === s.activeFusionMessageId)
+            : -1)
       if (idx === -1) return {}
-      const actualIdx = s.messages.length - 1 - idx
       const updatedMessages = [...s.messages]
-      updatedMessages[actualIdx] = {
-        ...updatedMessages[actualIdx],
+      updatedMessages[idx] = {
+        ...updatedMessages[idx],
+        fusion_judge_model_id: id,
+        ...(providerId !== undefined ? { fusion_judge_provider_id: providerId } : {}),
+      }
+      return { messages: updatedMessages }
+    })
+  },
+  setFusionPartial: (isPartial: boolean, turnKey?: string | null) => {
+    set((s) => {
+      const effectiveKey = turnKey ?? s.activeFusionTurnKey ?? s.activeStreamTurnId
+      const idx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === `fusion-${effectiveKey}`))
+        : (s.activeFusionMessageId
+            ? s.messages.findIndex((m) => m.role === 'fusion_status' && m.id === s.activeFusionMessageId)
+            : -1)
+      if (idx === -1) return {}
+      const updatedMessages = [...s.messages]
+      updatedMessages[idx] = {
+        ...updatedMessages[idx],
+        fusion_is_partial: isPartial,
+      }
+      return { messages: updatedMessages }
+    })
+  },
+  updateFusionGrounding: (status: 'checking' | 'searching' | 'done', queries?: string[], found?: boolean, turnKey?: string | null) => {
+    set((s) => {
+      const effectiveKey = turnKey ?? s.activeFusionTurnKey ?? s.activeStreamTurnId
+      const idx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === `fusion-${effectiveKey}`))
+        : (s.activeFusionMessageId
+            ? s.messages.findIndex((m) => m.role === 'fusion_status' && m.id === s.activeFusionMessageId)
+            : -1)
+      if (idx === -1) return {}
+      const updatedMessages = [...s.messages]
+      updatedMessages[idx] = {
+        ...updatedMessages[idx],
         fusion_grounding: { status, queries, found },
       }
-
       return { messages: updatedMessages }
     })
   },
-  setFusionRefinedPrompt: (prompt: string) => {
+  setFusionRefinedPrompt: (prompt: string, turnKey?: string | null) => {
     set((s) => {
-      const idx = [...s.messages].reverse().findIndex((m) => m.role === 'fusion_status')
+      const effectiveKey = turnKey ?? s.activeFusionTurnKey ?? s.activeStreamTurnId
+      const idx = effectiveKey
+        ? s.messages.findIndex((m) => m.role === 'fusion_status' && (m.turn_id === effectiveKey || m.id === `fusion-${effectiveKey}`))
+        : (s.activeFusionMessageId
+            ? s.messages.findIndex((m) => m.role === 'fusion_status' && m.id === s.activeFusionMessageId)
+            : -1)
       if (idx === -1) return {}
-      const actualIdx = s.messages.length - 1 - idx
       const updatedMessages = [...s.messages]
-      updatedMessages[actualIdx] = {
-        ...updatedMessages[actualIdx],
+      updatedMessages[idx] = {
+        ...updatedMessages[idx],
         fusion_refined_prompt: prompt,
       }
-
       return { messages: updatedMessages }
     })
   },

@@ -283,6 +283,30 @@ def test_log_with_turn_id():
     assert "conv=" not in line
 
 
+def test_url_token_redacted_in_exception_and_uvicorn_paths():
+    from uvicorn.logging import AccessFormatter
+
+    path = "/ws/chat?token=PRIVATE_QUERY_VALUE&lang=pt"
+    buf = io.StringIO()
+    with _isolated_logging(stream=buf):
+        try:
+            raise ValueError(path)
+        except ValueError:
+            lc.get_logger("transport").exception("lost connection")
+        for name, msg, args, formatter in (
+            ("uvicorn.error", '%s - "WebSocket %s" [accepted]', ("client", path), logging.Formatter()),
+            ("uvicorn.access", '%s - "%s %s HTTP/%s" %d',
+             ("client", "GET", path, "1.1", 502), AccessFormatter("%(request_line)s %(status_code)s", use_colors=False)),
+        ):
+            logger = logging.getLogger(name)
+            record = logger.makeRecord(name, logging.INFO, __file__, 1, msg, args, None)
+            assert logger.filter(record)
+            line = formatter.format(record)
+            assert "/ws/chat" in line and "?" not in line
+    assert "token=***REDACTED***&lang=pt" in buf.getvalue()
+    assert "PRIVATE_QUERY_VALUE" not in buf.getvalue()
+
+
 def test_log_with_user_conv_and_turn_id():
     buf = io.StringIO()
     with _isolated_logging(stream=buf, level=logging.INFO):

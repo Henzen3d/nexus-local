@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Dna, ChevronDown, ChevronUp, Loader2, CheckCircle2, XCircle, Brain, ChevronRight, Globe, Sparkles } from 'lucide-react'
+import { Dna, ChevronDown, ChevronUp, Loader2, CheckCircle2, XCircle, Brain, ChevronRight, Globe, Sparkles, AlertTriangle } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import { markdownComponents } from './markdownComponents'
 import remarkGfm from 'remark-gfm'
@@ -13,23 +13,57 @@ interface Props {
   fusionJudgeModelId: string | null
   fusionGrounding?: { status: 'checking' | 'searching' | 'done'; queries?: string[]; found?: boolean } | null
   fusionRefinedPrompt?: string | null
+  fusionJudgeProviderId?: string | null
+  fusionIsPartial?: boolean
+  isActive?: boolean
 }
 
-export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGrounding, fusionRefinedPrompt }: Props) {
+function formatDurationMs(ms?: number): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return null
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+}
+
+export function FusionStatusCard({
+  fusionStatuses,
+  fusionJudgeModelId,
+  fusionGrounding,
+  fusionRefinedPrompt,
+  fusionJudgeProviderId,
+  fusionIsPartial,
+  isActive,
+}: Props) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(true)
   const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({})
 
-  const toggleModel = (modelId: string) => {
+  const toggleModel = (entryKey: string) => {
     setExpandedModels((prev) => ({
       ...prev,
-      [modelId]: !prev[modelId],
+      [entryKey]: !prev[entryKey],
     }))
   }
 
-  const isStreaming = useStore((s) => s.isStreaming)
-  const fusionActive = useStore((s) => s.fusionActive)
-  const isComplete = !isStreaming && !fusionActive
+  const isActiveFromStore = useStore((s) => {
+    if (!s.isStreaming && !s.fusionActive) return false
+    const fusionMsgs = s.messages.filter((m) => m.role === 'fusion_status')
+    if (fusionMsgs.length === 0) return true
+    if (!s.activeFusionMessageId) return false
+    const owner = fusionMsgs.find((m) => m.fusion_statuses === fusionStatuses)
+    return owner ? owner.id === s.activeFusionMessageId : false
+  })
+
+  const storeMeta = useStore((s) => {
+    const owner = s.messages.find((m) => m.role === 'fusion_status' && m.fusion_statuses === fusionStatuses)
+    return {
+      judgeProviderId: owner?.fusion_judge_provider_id ?? null,
+      isPartial: owner?.fusion_is_partial ?? false,
+    }
+  })
+
+  const isActiveCard = isActive !== undefined ? isActive : isActiveFromStore
+  const isComplete = !isActiveCard
+  const effectiveJudgeProviderId = fusionJudgeProviderId ?? storeMeta.judgeProviderId
+  const effectiveIsPartial = fusionIsPartial ?? storeMeta.isPartial
 
   if (fusionStatuses.length === 0) return null
 
@@ -40,7 +74,9 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
   const statusIcon = (status: string) => {
     switch (status) {
       case 'running':
-        return <Loader2 size={14} className="fusion-icon-spin" />
+        return isActiveCard
+          ? <Loader2 size={14} className="fusion-icon-spin" />
+          : <span className="fusion-icon-pending">⏳</span>
       case 'done':
         return <CheckCircle2 size={14} className="fusion-icon-done" />
       case 'error':
@@ -48,6 +84,18 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
       default:
         return <span className="fusion-icon-pending">⏳</span>
     }
+  }
+
+  const formatErrorReason = (reason?: string | null): string => {
+    if (!reason) return t('common.error')
+    const norm = reason.toLowerCase()
+    if (norm.includes('timeout')) return t('fusion.errorTimeout')
+    if (norm.includes('rate_limit') || norm.includes('429')) return t('fusion.errorRateLimit')
+    if (norm.includes('empty')) return t('fusion.errorEmpty')
+    if (norm.includes('auth') || norm.includes('unauthorized')) return t('fusion.errorAuth')
+    if (norm.includes('unavailable') || norm.includes('no_available')) return t('fusion.errorUnavailable')
+    if (norm.includes('cancel')) return t('fusion.errorCancelled')
+    return t('common.error')
   }
 
   const confidenceBadge = (s: FusionStatusEntry) => {
@@ -71,7 +119,7 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
   }
 
   return (
-    <div className={`fusion-status-card ${collapsed ? 'collapsed' : ''} ${allDone && fusionJudgeModelId ? 'judge-active' : ''}`}>
+    <div className={`fusion-status-card ${collapsed ? 'collapsed' : ''} ${isActiveCard && allDone && fusionJudgeModelId ? 'judge-active' : ''}`}>
       <button className="fusion-status-header" onClick={() => setExpanded(!expanded)}>
         <div className="fusion-status-title">
           <Dna size={16} />
@@ -82,23 +130,46 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
 
       {!collapsed && (
         <div className="fusion-status-body">
-          {fusionStatuses.map((s) => {
+          {fusionStatuses.map((s, idx) => {
             const hasResponse = s.status === 'done' && !!s.response
-            const isExpanded = !!expandedModels[s.model_id]
+            const displayModel = (s.was_fallback && s.resolved_model_id)
+              ? s.resolved_model_id
+              : (s.resolved_model_id || s.model_id)
+            const entryKey = s.position !== undefined ? `pos-${s.position}` : `${idx}-${displayModel}`
+            const isExpanded = !!expandedModels[entryKey]
+            const durationText = formatDurationMs(s.duration_ms)
 
             return (
-              <div key={s.model_id} className="fusion-status-item">
+              <div key={entryKey} className="fusion-status-item">
                 <div
                   className={`fusion-status-row ${s.status} ${hasResponse ? 'clickable' : ''}`}
-                  onClick={() => hasResponse && toggleModel(s.model_id)}
+                  onClick={() => hasResponse && toggleModel(entryKey)}
                 >
                   {statusIcon(s.status)}
-                  <span className="fusion-status-model">{s.model_id}</span>
+                  <span className="fusion-status-model" title={s.was_fallback && s.original_model_id ? t('fusion.fallbackFrom', { model: s.original_model_id }) : undefined}>
+                    {displayModel}
+                  </span>
                   {s.provider_id && (
                     <span className="fusion-status-provider">[{s.provider_id}]</span>
                   )}
+                  {s.was_fallback && (
+                    <span
+                      className="fusion-status-provider"
+                      title={s.original_model_id ? t('fusion.fallbackFrom', { model: s.original_model_id }) : undefined}
+                    >
+                      {t('fusion.fallbackTag')}
+                    </span>
+                  )}
+                  {typeof s.attempt === 'number' && s.attempt > 1 && (
+                    <span className="fusion-status-provider">
+                      {t('fusion.attemptCount', { count: s.attempt })}
+                    </span>
+                  )}
+                  {durationText && (
+                    <span className="fusion-status-provider">{durationText}</span>
+                  )}
                   {confidenceBadge(s)}
-                  <span className="fusion-status-label">
+                  <span className="fusion-status-label" title={s.status === 'error' && s.error_reason ? s.error_reason : undefined}>
                     {s.status === 'running' && t('fusion.generating')}
                     {s.status === 'done' && (
                       <span className="fusion-status-done-wrapper">
@@ -108,7 +179,7 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
                         )}
                       </span>
                     )}
-                    {s.status === 'error' && t('common.error')}
+                    {s.status === 'error' && formatErrorReason(s.error_reason)}
                     {s.status === 'pending' && t('fusion.waiting')}
                   </span>
                 </div>
@@ -129,7 +200,7 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
 
           {fusionGrounding && (
             <div className="fusion-status-row">
-              {fusionGrounding.status === 'checking' || fusionGrounding.status === 'searching' ? (
+              {isActiveCard && (fusionGrounding.status === 'checking' || fusionGrounding.status === 'searching') ? (
                 <Loader2 size={14} className="fusion-icon-spin" />
               ) : (
                 <Globe size={14} className="fusion-icon-grounding" />
@@ -147,16 +218,25 @@ export function FusionStatusCard({ fusionStatuses, fusionJudgeModelId, fusionGro
           )}
 
           {fusionJudgeModelId && (
-            <div className={`fusion-status-row judge ${isComplete ? 'done' : allDone ? 'running' : 'pending'}`}>
-              <Brain size={14} className="fusion-icon-judge" />
+            <div className={`fusion-status-row judge ${effectiveIsPartial ? 'error' : isComplete ? 'done' : allDone ? 'running' : 'pending'}`}>
+              {effectiveIsPartial ? (
+                <AlertTriangle size={14} className="fusion-icon-error" />
+              ) : (
+                <Brain size={14} className="fusion-icon-judge" />
+              )}
               <span className="fusion-status-model">{fusionJudgeModelId}</span>
+              {effectiveJudgeProviderId && (
+                <span className="fusion-status-provider">[{effectiveJudgeProviderId}]</span>
+              )}
               <span className="fusion-status-provider">{t('fusion.judgeTag')}</span>
               <span className="fusion-status-label">
-                {isComplete
-                  ? t('chat.done', { defaultValue: 'Concluído' })
-                  : allDone
-                    ? t('fusion.consolidating', { defaultValue: 'Consolidando…' })
-                    : t('fusion.waiting', { defaultValue: 'Aguardando' })}
+                {effectiveIsPartial
+                  ? t('fusion.judgePartialTimeout')
+                  : isComplete
+                    ? t('chat.done', { defaultValue: 'Concluído' })
+                    : allDone
+                      ? t('fusion.consolidating', { defaultValue: 'Consolidando…' })
+                      : t('fusion.waiting', { defaultValue: 'Aguardando' })}
               </span>
             </div>
           )}

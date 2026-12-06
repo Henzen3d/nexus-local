@@ -9,16 +9,14 @@ from backend.orchestration.resolve_request import (
 )
 
 
-def test_build_cascade_error_summary():
-    cascade_history = [
-        {"attempt": 1, "model_id": "orcarouter/deepseek/deepseek-v4.1-flash-1017", "provider_id": "orcarouter", "detail": "Cota/crédito esgotado (402)"},
-        {"attempt": 2, "model_id": "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free", "provider_id": "openrouter", "detail": "Modelo finalizou sem gerar nenhum token de resposta."},
-        {"attempt": 3, "model_id": "llm7/DeepSeek-V4-Flash-0731", "provider_id": "llm7", "detail": "Erro do provedor: Model unavailable 400"},
-        {"attempt": 4, "model_id": "gemini/gemini-3.8-flash", "provider_id": "gemini", "detail": "Tempo limite de resposta excedido (15s)"},
-    ]
-    summary = build_cascade_error_summary(cascade_history, "Tempo limite de resposta esgotado após tentativas de failover.")
-    assert "Tempo limite de resposta esgotado após tentativas de failover." in summary
-    assert "Tentei 4 modelos alternativos sem sucesso" in summary
+@pytest.mark.parametrize(("alternatives", "suffix"), [
+    (0, ""),
+    (1, "\n\nTentei um modelo alternativo sem sucesso."),
+    (3, "\n\nTentei 3 modelos alternativos sem sucesso."),
+])
+def test_build_cascade_error_summary(alternatives, suffix):
+    message = "Tempo limite de resposta esgotado."
+    assert build_cascade_error_summary(message, alternative_models_tried=alternatives) == message + suffix
 
 
 @pytest.mark.asyncio
@@ -73,6 +71,7 @@ async def test_send_and_persist_error(tmp_path):
         turn_id="turn-timeout",
         reason="failover_budget_exhausted",
         outcome="timeout",
+        alternative_models_tried=1,
     )
 
     # Clear, erro legado e terminal moderno compartilham o mesmo turno.
@@ -85,7 +84,7 @@ async def test_send_and_persist_error(tmp_path):
     msg = sent_ws[1]
     assert msg["type"] == "error"
     assert "Tempo limite de resposta esgotado." in msg["message"]
-    assert "Tentei 2 modelos alternativos" in msg["message"]
+    assert "Tentei um modelo alternativo sem sucesso." in msg["message"]
     assert msg.get("retry_suggested") is True
     assert msg.get("attempts") == 2
 
@@ -97,7 +96,7 @@ async def test_send_and_persist_error(tmp_path):
         assert role == "assistant"
         assert kind == "error"
         assert "Tempo limite de resposta esgotado." in content
-        assert "Tentei 2 modelos alternativos" in content
+        assert "Tentei um modelo alternativo sem sucesso." in content
         assert model_id == "model-b"
 
     await db.close()

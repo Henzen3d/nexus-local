@@ -658,7 +658,17 @@
     "webSearchTag": "web search",
     "judgeTag": "Judge",
     "refinedAs": "Interpreted as: \"{{prompt}}\"",
-    "parallelModels": "Parallel Models"
+    "parallelModels": "Parallel Models",
+    "fallbackTag": "대체",
+    "fallbackFrom": "{{model}}에서 폴백됨",
+    "attemptCount": "{{count}}차 시도",
+    "errorTimeout": "시간 초과",
+    "errorRateLimit": "요청 한도 초과",
+    "errorEmpty": "빈 응답",
+    "errorAuth": "인증 오류",
+    "errorUnavailable": "사용 불가",
+    "errorCancelled": "취소됨",
+    "judgePartialTimeout": "부분 완료 (시간 초과)"
   },
   "admin": {
     "degraded": "저하됨",

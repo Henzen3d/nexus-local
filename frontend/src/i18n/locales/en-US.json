@@ -684,7 +684,17 @@
     "webSearchTag": "web search",
     "judgeTag": "Judge",
     "refinedAs": "Interpreted as: \"{{prompt}}\"",
-    "parallelModels": "Parallel Models"
+    "parallelModels": "Parallel Models",
+    "fallbackTag": "fallback",
+    "fallbackFrom": "Fallback from {{model}}",
+    "attemptCount": "try #{{count}}",
+    "errorTimeout": "Timed out",
+    "errorRateLimit": "Rate limit",
+    "errorEmpty": "Empty response",
+    "errorAuth": "Auth error",
+    "errorUnavailable": "Unavailable",
+    "errorCancelled": "Cancelled",
+    "judgePartialTimeout": "Partial (timed out)"
   },
   "admin": {
     "degraded": "Degraded",
