@@ -45,9 +45,9 @@ class BraveSearchProvider:
                     web_results = data.get("web", {}).get("results", [])
                     for r in web_results[:max_results]:
                         results.append({
-                            "title": r.get("title", ""),
-                            "snippet": r.get("description", ""),
-                            "url": r.get("url", "")
+                            "title": r.get("title") or "",
+                            "snippet": r.get("description") or "",
+                            "url": r.get("url") or ""
                         })
                     return results
                 else:
@@ -75,9 +75,9 @@ class DuckDuckGoProvider:
             results = []
             for r in raw_results:
                 results.append({
-                    "title": r.get("title", ""),
-                    "snippet": r.get("body", ""),
-                    "url": r.get("href", "")
+                    "title": r.get("title") or "",
+                    "snippet": r.get("body") or "",
+                    "url": r.get("href") or ""
                 })
             return results
         except asyncio.TimeoutError:

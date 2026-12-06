@@ -320,9 +320,9 @@ def score_search_result(
     history: list[dict] | None = None,
 ) -> float:
     """Calcula a relevância de um resultado da busca para o prompt do usuário e histórico."""
-    url = result.get("url", "").lower()
-    title = result.get("title", "").lower()
-    snippet = result.get("snippet", "").lower()
+    url = str(result.get("url") or "").lower()
+    title = str(result.get("title") or "").lower()
+    snippet = str(result.get("snippet") or "").lower()
     combined_text = f"{title} {snippet} {url}"
 
     # 1. Filtro rígido contra sites de tutoriais genéricos e VoIP quando o assunto é comercial/contato
@@ -594,7 +594,7 @@ async def execute_agentic_search(
             main_domain = domains_info[0]["domain"]
             domain_matches = [
                 r["url"] for r in returned_results
-                if main_domain in r.get("url", "").lower()
+                if main_domain in str(r.get("url") or "").lower()
             ]
             blog_matches = [
                 u for u in domain_matches
@@ -612,7 +612,7 @@ async def execute_agentic_search(
         main_domain_str = domains_info[0]["domain"] if domains_info else None
         scored_candidates = []
         for r in returned_results:
-            url = r.get("url", "")
+            url = str(r.get("url") or "")
             if url and url not in target_urls_to_read and not url.endswith((".pdf", ".zip", ".jpg", ".png")):
                 rel_score = score_search_result(user_message, r, target_domain=main_domain_str, history=history)
                 if rel_score > 5.0:

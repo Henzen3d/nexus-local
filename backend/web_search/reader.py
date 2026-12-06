@@ -84,21 +84,31 @@ def extract_tables(tree, max_tables: int = 6, max_rows: int = 40) -> list[dict]:
 
 def format_table_markdown(table: dict) -> str:
     """Converte representação estruturada de tabela para Markdown."""
-    headers = table.get("headers", [])
-    rows = table.get("rows", [])
+    if not isinstance(table, dict):
+        return ""
+    headers = table.get("headers") or []
+    rows = table.get("rows") or []
     if not headers and not rows:
         return ""
-    col_count = max(len(headers), max((len(r) for r in rows), default=0))
+    col_count = max(
+        len(headers),
+        max((len(r) for r in rows if isinstance(r, (list, tuple))), default=0),
+    )
     if col_count == 0:
         return ""
-    h_row = [headers[i] if i < len(headers) and headers[i] else f"Col {i+1}" for i in range(col_count)]
+    h_row = [
+        str(headers[i]) if i < len(headers) and headers[i] not in (None, "") else f"Col {i+1}"
+        for i in range(col_count)
+    ]
     sep = ["---"] * col_count
     lines = [
         "| " + " | ".join(h_row) + " |",
         "| " + " | ".join(sep) + " |",
     ]
     for r in rows:
-        cells = [r[i] if i < len(r) else "" for i in range(col_count)]
+        if not isinstance(r, (list, tuple)):
+            continue
+        cells = [str(r[i]) if i < len(r) and r[i] is not None else "" for i in range(col_count)]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 

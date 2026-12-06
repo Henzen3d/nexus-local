@@ -1305,11 +1305,15 @@ async def stream_from_llm(
             reason = classification["reason"]
             cooldown = classification.get("cooldown", 0)
 
-            # T2.1: Credencial-level quarantine para 402 (insufficient_user_quota / err_credit_gate)
-            if outcome == "QUOTA_402" or reason == "quota_exhausted":
+            # T2.1: Credencial-level quarantine para 402 (quota) e 401/403 (auth_failure)
+            if outcome in ("QUOTA_402", "AUTH_401_403") or reason in ("quota_exhausted", "auth_failure"):
+                is_auth_fail = outcome == "AUTH_401_403" or reason == "auth_failure"
+                quarantine_reason = "auth_failure" if is_auth_fail else "quota_exhausted"
+                quarantine_duration = cooldown or (86400 if is_auth_fail else 3600)
                 logger.warning(
-                    "Cota/crédito esgotado na credencial do provedor '%s' (modelo '%s'). Aplicando quarentena de credencial de 1h...",
-                    current_provider_id, current_model_id,
+                    "%s na credencial do provedor '%s' (modelo '%s'). Aplicando quarentena de credencial (%ds)...",
+                    "Falha de autenticação/permissão (401/403)" if is_auth_fail else "Cota/crédito esgotado",
+                    current_provider_id, current_model_id, quarantine_duration,
                 )
                 from backend.ranking.quota import quarantine_credential
                 api_key = getattr(provider, "api_key", None)
@@ -1317,18 +1321,27 @@ async def stream_from_llm(
                     current_provider_id,
                     api_key,
                     db,
-                    duration_seconds=cooldown or 3600,
-                    reason="quota_exhausted",
+                    duration_seconds=quarantine_duration,
+                    reason=quarantine_reason,
                 )
-                await mark_model_exhausted(current_model_id, db, retry_after=cooldown or 3600, error_msg="quota_exhausted")
+                if is_auth_fail:
+                    from backend.database import check_and_deactivate_model
+                    await check_and_deactivate_model(current_model_id, error_msg, db, diagnostic_safe=True)
+                else:
+                    await mark_model_exhausted(current_model_id, db, retry_after=quarantine_duration, error_msg="quota_exhausted")
                 from backend.ranking.health_registry import health_registry
-                health_registry.record_failure(current_model_id, current_provider_id, "QUOTA_402", stage=stage)
+                health_registry.record_failure(
+                    current_model_id,
+                    current_provider_id,
+                    "AUTH_401_403" if is_auth_fail else "QUOTA_402",
+                    stage=stage,
+                )
                 cascade_history.append({
                     "attempt": attempt,
                     "model_id": current_model_id,
                     "provider_id": current_provider_id,
-                    "detail": "Crédito ou cota esgotada.",
-                    "reason": "quota_exhausted",
+                    "detail": "Falha de autenticação ou permissão na credencial." if is_auth_fail else "Crédito ou cota esgotada.",
+                    "reason": quarantine_reason,
                 })
                 if attempt > 1:
                     try:
@@ -1340,7 +1353,7 @@ async def stream_from_llm(
                     except Exception:
                         pass
                 attempted_model_ids.add(current_model_id)
-                next_failover_reason = "quota_exhausted"
+                next_failover_reason = quarantine_reason
                 elapsed_after = time.monotonic() - turn_start_time
                 if (total_budget - elapsed_after) < MIN_RETRY_BUDGET_SECONDS:
                     await fail_turn(
@@ -1351,8 +1364,12 @@ async def stream_from_llm(
                 if not is_committed and can_retry():
                     continue
                 await fail_turn(
-                    "Limite de cota do modelo atingido. Tente novamente mais tarde.",
-                    current_model_id, current_provider_id, reason="quota_exhausted", outcome="error",
+                    (
+                        "Chave de API rejeitada ou sem permissão no provedor. Verifique suas credenciais."
+                        if is_auth_fail
+                        else "Limite de cota do modelo atingido. Tente novamente mais tarde."
+                    ),
+                    current_model_id, current_provider_id, reason=quarantine_reason, outcome="error",
                 )
                 return None
 

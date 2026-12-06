@@ -103,6 +103,12 @@ _active_chat_requests: set[tuple[str, str]] = set()
 _stop_requested_turns: set[tuple[str, str]] = set()
 
 
+def _is_compat_kwarg_type_error(exc: TypeError, *kwarg_names: str) -> bool:
+    """True only when a direct callee rejects an optional compatibility kwarg."""
+    msg = str(exc)
+    return "unexpected keyword argument" in msg and any(f"'{name}'" in msg for name in kwarg_names)
+
+
 def register_socket(user_id: str, ws: WebSocket) -> None:
     _user_sockets.setdefault(user_id, set()).add(ws)
     proactive_presence.register(user_id, ws)
@@ -1001,7 +1007,9 @@ async def _run_turn(
             request_context=req_ctx,
             **({"stop_at_user_message": True} if saved_conversation_id else {}),
         )
-    except TypeError:
+    except TypeError as exc:
+        if not _is_compat_kwarg_type_error(exc, "request_context"):
+            raise
         history, relay_used, relay_model_id = await load_history(
             db, conversation_id, user_msg_id, attachments_by_msg,
             extracted_text_by_id, model_supports_vision,
@@ -1042,7 +1050,9 @@ async def _run_turn(
             active_project_id=canonical_project_id,
             recent_context=recent_mem_context,
         )
-    except TypeError:
+    except TypeError as exc:
+        if not _is_compat_kwarg_type_error(exc, "recent_context", "active_project_id"):
+            raise
         try:
             user_mem_text, context_fingerprint = await build_memory_context(
                 user, conversation_id, user_message, use_memory, provider_id, model_id,
@@ -1050,7 +1060,9 @@ async def _run_turn(
                 may_use_external_fallback=True,
                 active_project_id=canonical_project_id,
             )
-        except TypeError:
+        except TypeError as exc2:
+            if not _is_compat_kwarg_type_error(exc2, "active_project_id"):
+                raise
             user_mem_text, context_fingerprint = await build_memory_context(
                 user, conversation_id, user_message, use_memory, provider_id, model_id,
                 request_context=req_ctx,
@@ -1069,7 +1081,9 @@ async def _run_turn(
             resolved_project_id=canonical_project_id,
             user_message_id=user_msg_id,
         )
-    except TypeError:
+    except TypeError as exc:
+        if not _is_compat_kwarg_type_error(exc, "resolved_project_id", "user_message_id"):
+            raise
         active_project_id, system_instruction = await resolve_project_context(
             db, ws, conversation_id, request_project_id, user, model_id,
             provider_id, user_message, history, project_context_debug,

@@ -1,11 +1,12 @@
 import asyncio
 import json
 import re
+import time
 import uuid
 from typing import List, Dict, Any, Optional
 from fastapi import WebSocket
 from backend.database import get_db, check_and_deactivate_model
-from backend.ranking.failover import FallbackRequirements
+from backend.ranking.failover import FallbackRequirements, NoAvailableModelError
 from backend.logging_config import get_logger
 from backend.orchestration.artifacts import detect_artifacts, save_artifact
 from backend.providers.registry import get_provider, get_model_name
@@ -98,6 +99,106 @@ def cap_judge_block(text: str, limit: int = JUDGE_BLOCK_MAX_CHARS) -> str:
 
 def judge_timeout_action(full_response: str) -> str:
     return "persist" if (full_response or "").strip() else "error"
+
+
+def _classify_fusion_error(exc: Exception, provider_id: str) -> tuple[dict[str, Any], Optional[int]]:
+    """Classifica exceções do Fusion usando a taxonomia unificada sem expor segredos."""
+    from backend.ranking.classifier import classify_failure, extract_structured_error
+
+    structured = extract_structured_error(exc)
+    http_status = structured.get("status_code")
+    classification = classify_failure(
+        provider=provider_id or "",
+        http_status=http_status,
+        body=str(exc or ""),
+        tokens_emitted=0,
+        stage="pre_stream",
+    )
+    return classification, http_status
+
+
+async def _record_fusion_failure(
+    model_id: str,
+    provider_id: str,
+    exc: Exception,
+    *,
+    api_key: str | None = None,
+) -> tuple[dict[str, Any], Optional[int]]:
+    """Persiste efeitos de falha (saúde, quarentena, cooldown ou desativação) para o modelo efetivo."""
+    classification, http_status = _classify_fusion_error(exc, provider_id)
+    outcome = classification["outcome"]
+    reason = classification.get("reason") or "provider_error"
+    cooldown = classification.get("cooldown") or 0
+
+    try:
+        from backend.ranking.health_registry import health_registry
+        health_registry.record_failure(model_id, provider_id, outcome, stage="pre_stream")
+    except Exception:
+        pass
+
+    conn = None
+    try:
+        conn = await get_db()
+        if outcome in ("QUOTA_402", "AUTH_401_403") or reason in ("quota_exhausted", "auth_failure"):
+            from backend.ranking.quota import quarantine_credential, mark_model_exhausted
+            is_auth = outcome == "AUTH_401_403" or reason == "auth_failure"
+            await quarantine_credential(
+                provider_id,
+                api_key,
+                conn,
+                duration_seconds=cooldown or (86400 if is_auth else 3600),
+                reason="auth_failure" if is_auth else "quota_exhausted",
+            )
+            if is_auth:
+                await check_and_deactivate_model(model_id, str(exc), db=conn, diagnostic_safe=True)
+            else:
+                await mark_model_exhausted(model_id, conn, retry_after=cooldown or 3600, error_msg="quota_exhausted")
+        elif outcome == "RATE_LIMIT_429" or reason == "rate_limit":
+            from backend.ranking.token_bucket import token_bucket_manager
+            from backend.ranking.quota import mark_model_exhausted
+            await token_bucket_manager.on_rate_limit(provider_id)
+            retry_after = getattr(exc, "retry_after", None) or cooldown or 60
+            await mark_model_exhausted(model_id, conn, retry_after=retry_after, error_msg="HTTP 429 rate limit")
+        elif outcome == "MODEL_UNAVAILABLE" or reason == "model_unavailable":
+            from backend.ranking.quota import mark_model_exhausted
+            await mark_model_exhausted(model_id, conn, retry_after=cooldown or 300, error_msg="model_unavailable")
+        else:
+            await check_and_deactivate_model(model_id, str(exc), db=conn, diagnostic_safe=True)
+    except Exception:
+        try:
+            await check_and_deactivate_model(model_id, str(exc), diagnostic_safe=True)
+        except Exception:
+            pass
+    finally:
+        if conn is not None:
+            try:
+                await conn.close()
+            except Exception:
+                pass
+
+    return classification, http_status
+
+
+async def _record_fusion_success(model_id: str, provider_id: str) -> None:
+    """Registra sucesso no HealthRegistry e zera erros consecutivos de cota de forma defensiva."""
+    try:
+        from backend.ranking.health_registry import health_registry
+        health_registry.record_success(model_id, provider_id)
+    except Exception:
+        pass
+    conn = None
+    try:
+        from backend.ranking.quota import mark_model_success
+        conn = await get_db()
+        await mark_model_success(model_id, conn)
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            try:
+                await conn.close()
+            except Exception:
+                pass
 
 
 async def _detectar_claims_verificaveis(
@@ -422,108 +523,177 @@ async def executar_fusion(
         async def chamar_modelo(modelo: dict) -> dict:
             from backend.ranking.failover import resolve_model_with_failover
             original_model_id = modelo["model_id"]
+            slot_deadline = time.monotonic() + TIMEOUT_MODELO_PARALELO
+            attempted_models: list[str] = []
+            last_failover_reason = "error"
+            max_attempts = 2
+            last_error_reason: str | None = None
 
-            try:
-                conn = await get_db()
+            # Injeta a instrução de auto-crítica na última mensagem do usuário,
+            # usando o histórico já refinado (se foi).
+            history_com_critica = [dict(m) for m in history_para_modelos]
+            if history_com_critica and history_com_critica[-1].get("role") == "user":
+                last_content = history_com_critica[-1].get("content")
+                if isinstance(last_content, str):
+                    history_com_critica[-1]["content"] = last_content + SELF_CRITIQUE_SUFFIX
+                elif isinstance(last_content, list):
+                    new_parts = []
+                    appended = False
+                    for part in last_content:
+                        if isinstance(part, dict) and part.get("type") == "text" and not appended:
+                            new_parts.append({**part, "text": part.get("text", "") + SELF_CRITIQUE_SUFFIX})
+                            appended = True
+                        else:
+                            new_parts.append(part)
+                    if not appended:
+                        new_parts.append({"type": "text", "text": SELF_CRITIQUE_SUFFIX.strip()})
+                    history_com_critica[-1]["content"] = new_parts
+
+            for attempt in range(1, max_attempts + 1):
+                remaining = slot_deadline - time.monotonic()
+                if remaining <= 0.1:
+                    break
+
+                final_model_id = original_model_id
+                final_provider_id = modelo.get("provider_id") or ""
+                provider = None
+                has_yielded = False
+
                 try:
-                    resolved = await resolve_model_with_failover(
-                        original_model_id, conn, user_id=user_id, requirements=fallback_requirements,
-                    )
-                    final_model_id = resolved.model_id
-                    final_provider_id = resolved.provider_id
+                    conn = await get_db()
+                    try:
+                        resolved = await resolve_model_with_failover(
+                            original_model_id,
+                            conn,
+                            failover_reason=last_failover_reason,
+                            force_skip=(attempt > 1),
+                            exclude_model_ids=attempted_models or None,
+                            user_id=user_id,
+                            requirements=fallback_requirements,
+                        )
+                        if resolved.model_id in attempted_models:
+                            break
+                        final_model_id = resolved.model_id
+                        final_provider_id = resolved.provider_id
+                        attempted_models.append(final_model_id)
+
+                        is_fallback = bool(resolved.was_failover or attempt > 1)
+                        await safe_send_json({
+                            "type": "fusion_status",
+                            "model_id": original_model_id,
+                            "resolved_model_id": final_model_id,
+                            "provider_id": final_provider_id,
+                            "status": "running",
+                            "was_fallback": is_fallback,
+                            "original_model_id": resolved.original_model_id if is_fallback else None,
+                        })
+
+                        provider = await get_provider(final_provider_id, conn, user_id=user_id)
+                        model_name = await get_model_name(final_model_id, conn)
+                    finally:
+                        await conn.close()
+
+                    async def _stream():
+                        nonlocal has_yielded
+                        texto = ""
+                        async for token in provider.stream_chat(model=model_name, messages=history_com_critica):
+                            has_yielded = True
+                            texto += str(token)
+                        return texto
+
+                    resposta = await asyncio.wait_for(_stream(), timeout=max(0.1, slot_deadline - time.monotonic()))
+                    await _record_fusion_success(final_model_id, final_provider_id)
+
+                    # Extrai a auto-crítica [CONFIANCA: ...] — o frontend recebe o campo
+                    # estruturado (badge) e o texto limpo, sem a marcação crua.
+                    resposta_limpa, confianca, motivo_confianca = _extrair_confianca(resposta)
 
                     await safe_send_json({
                         "type": "fusion_status",
                         "model_id": original_model_id,
                         "resolved_model_id": final_model_id,
                         "provider_id": final_provider_id,
-                        "status": "running",
-                        "was_fallback": resolved.was_failover,
-                        "original_model_id": resolved.original_model_id if resolved.was_failover else None
+                        "status": "done",
+                        "response": resposta_limpa,
+                        "confidence": confianca,
+                        "confidence_reason": motivo_confianca,
+                        "was_fallback": is_fallback,
                     })
+                    return {
+                        "model_id": original_model_id,
+                        "resolved_model_id": final_model_id,
+                        "provider_id": final_provider_id,
+                        "response": resposta_limpa,
+                        "confidence": confianca,
+                        "confidence_reason": motivo_confianca,
+                        "status": "done",
+                        "was_fallback": is_fallback,
+                    }
 
-                    provider = await get_provider(final_provider_id, conn, user_id=user_id)
-                    model_name = await get_model_name(final_model_id, conn)
-                finally:
-                    await conn.close()
+                except asyncio.CancelledError:
+                    raise
 
-                # Injeta a instrução de auto-crítica na última mensagem do usuário,
-                # usando o histórico já refinado (se foi).
-                history_com_critica = [dict(m) for m in history_para_modelos]
-                if history_com_critica and history_com_critica[-1].get("role") == "user":
-                    last_content = history_com_critica[-1].get("content")
-                    if isinstance(last_content, str):
-                        history_com_critica[-1]["content"] = last_content + SELF_CRITIQUE_SUFFIX
-                    elif isinstance(last_content, list):
-                        new_parts = []
-                        appended = False
-                        for part in last_content:
-                            if isinstance(part, dict) and part.get("type") == "text" and not appended:
-                                new_parts.append({**part, "text": part.get("text", "") + SELF_CRITIQUE_SUFFIX})
-                                appended = True
-                            else:
-                                new_parts.append(part)
-                        if not appended:
-                            new_parts.append({"type": "text", "text": SELF_CRITIQUE_SUFFIX.strip()})
-                        history_com_critica[-1]["content"] = new_parts
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "fusion: timeout no modelo %s (efetivo=%s, provedor=%s)",
+                        original_model_id, final_model_id, final_provider_id or "-",
+                    )
+                    try:
+                        from backend.ranking.health_registry import health_registry
+                        health_registry.record_failure(
+                            final_model_id, final_provider_id, "TIMEOUT",
+                            stage="mid_stream" if has_yielded else "pre_stream",
+                        )
+                    except Exception:
+                        pass
+                    last_error_reason = "timeout"
+                    break
 
-                async def _stream():
-                    texto = ""
-                    async for token in provider.stream_chat(model=model_name, messages=history_com_critica):
-                        texto += str(token)
-                    return texto
+                except NoAvailableModelError:
+                    if attempt == 1:
+                        logger.warning("fusion: nenhum modelo disponível para %s", original_model_id)
+                    else:
+                        logger.info("fusion: sem candidato reserva para %s após falha do primário", original_model_id)
+                    last_error_reason = last_error_reason or "no_available_model"
+                    break
 
-                resposta = await asyncio.wait_for(_stream(), timeout=TIMEOUT_MODELO_PARALELO)
+                except Exception as e:
+                    classification, http_status = await _record_fusion_failure(
+                        final_model_id,
+                        final_provider_id,
+                        e,
+                        api_key=getattr(provider, "api_key", None),
+                    )
+                    err_reason = classification.get("reason") or classification.get("outcome") or "provider_error"
+                    logger.error(
+                        "fusion: erro no modelo %s (efetivo=%s, provedor=%s, tipo=%s, status=%s, motivo=%s)",
+                        original_model_id,
+                        final_model_id,
+                        final_provider_id or "-",
+                        type(e).__name__,
+                        http_status if http_status is not None else "-",
+                        err_reason,
+                    )
+                    last_error_reason = err_reason
+                    if (
+                        attempt < max_attempts
+                        and not has_yielded
+                        and classification.get("outcome") not in ("INVALID_REQUEST", "CANCELLED")
+                        and (slot_deadline - time.monotonic()) > 5.0
+                    ):
+                        last_failover_reason = err_reason
+                        continue
+                    break
 
-                # Extrai a auto-crítica [CONFIANCA: ...] — o frontend recebe o campo
-                # estruturado (badge) e o texto limpo, sem a marcação crua.
-                resposta_limpa, confianca, motivo_confianca = _extrair_confianca(resposta)
-
-                await safe_send_json({
-                    "type": "fusion_status",
-                    "model_id": original_model_id,
-                    "resolved_model_id": final_model_id,
-                    "provider_id": final_provider_id,
-                    "status": "done",
-                    "response": resposta_limpa,
-                    "confidence": confianca,
-                    "confidence_reason": motivo_confianca,
-                    "was_fallback": resolved.was_failover,
-                })
-                return {
-                    "model_id": original_model_id,
-                    "resolved_model_id": final_model_id,
-                    "provider_id": final_provider_id,
-                    "response": resposta_limpa,
-                    "confidence": confianca,
-                    "confidence_reason": motivo_confianca,
-                    "status": "done",
-                    "was_fallback": resolved.was_failover,
-                }
-
-            except asyncio.TimeoutError:
-                logger.warning("fusion: timeout no modelo %s", original_model_id)
-                await safe_send_json({
-                    "type": "fusion_status",
-                    "model_id": original_model_id,
-                    "status": "error",
-                    "error_reason": "timeout",
-                })
-                return {"model_id": original_model_id, "response": "", "status": "error"}
-
-            except Exception as e:
-                error_msg = str(e)
-                logger.error("fusion: erro no modelo %s: %s", original_model_id, type(e).__name__)
-                try:
-                    await check_and_deactivate_model(original_model_id, error_msg, diagnostic_safe=True)
-                except Exception:
-                    pass
-                await safe_send_json({
-                    "type": "fusion_status",
-                    "model_id": original_model_id,
-                    "status": "error",
-                })
-                return {"model_id": original_model_id, "response": "", "status": "error"}
+            err_payload = {
+                "type": "fusion_status",
+                "model_id": original_model_id,
+                "status": "error",
+            }
+            if last_error_reason:
+                err_payload["error_reason"] = last_error_reason
+            await safe_send_json(err_payload)
+            return {"model_id": original_model_id, "response": "", "status": "error"}
 
         resultados = await asyncio.gather(*[chamar_modelo(m) for m in modelos])
         respostas_validas = [r for r in resultados if r["status"] == "done" and r["response"]]
@@ -676,12 +846,21 @@ async def executar_fusion(
                     )
 
             await asyncio.wait_for(_stream_juiz(), timeout=TIMEOUT_JUIZ)
+            await _record_fusion_success(judge_model_id, judge_provider_id)
 
         except asyncio.TimeoutError:
             logger.error(
                 "Fusion: timeout do juiz (%ss) conversation=%s judge=%s",
                 TIMEOUT_JUIZ, conversation_id, judge_model_id,
             )
+            try:
+                from backend.ranking.health_registry import health_registry
+                health_registry.record_failure(
+                    judge_model_id, judge_provider_id, "TIMEOUT",
+                    stage="mid_stream" if full_response else "pre_stream",
+                )
+            except Exception:
+                pass
             if judge_timeout_action(full_response) == "error":
                 timeout_msg = f"O juiz do Fusion excedeu o tempo limite ({TIMEOUT_JUIZ}s). Tente novamente."
                 await safe_send_json({
@@ -702,12 +881,20 @@ async def executar_fusion(
                 return
             judge_partial_timeout = True
         except Exception as e:
-            error_msg = str(e)
-            logger.error("Fusion: erro no modelo Juiz (%s)", type(e).__name__)
-            try:
-                await check_and_deactivate_model(judge_model_id, error_msg, diagnostic_safe=True)
-            except Exception:
-                pass
+            classification, http_status = await _record_fusion_failure(
+                judge_model_id,
+                judge_provider_id,
+                e,
+                api_key=getattr(provider_juiz, "api_key", None),
+            )
+            logger.error(
+                "Fusion: erro no modelo Juiz %s (provedor=%s, tipo=%s, status=%s, motivo=%s)",
+                judge_model_id,
+                judge_provider_id or "-",
+                type(e).__name__,
+                http_status if http_status is not None else "-",
+                classification.get("reason") or classification.get("outcome") or "error",
+            )
             safe_msg = "Erro ao sintetizar a resposta no modelo Juiz. Tente novamente."
             await safe_send_json({"type": "error", "message": safe_msg, **({"turn_id": turn_id} if turn_id else {})})
             await safe_send_json(
