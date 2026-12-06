@@ -25,6 +25,18 @@ interface Props {
   onRuntimeError?: (title: string, message: string) => void
 }
 
+class DynamicCardBoundary extends React.Component<React.PropsWithChildren, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children
+  }
+}
+
 /**
  * Altura mínima reservada por bloco enquanto o chunk do cartão carrega
  * (spec §7, "Zero CLS"): a bolha não salta quando o lazy resolve.
@@ -107,6 +119,7 @@ export function DynamicRenderer({ envelope, streaming, pendingType, messageId, o
 
   return (
     <div className="nexus-ui-container">
+      <DynamicCardBoundary>
       <Suspense fallback={<BlockSkeleton blocks={blocks} />}>
         {blocks.map((block) => {
           if (block.type === 'progress') {
@@ -182,6 +195,7 @@ export function DynamicRenderer({ envelope, streaming, pendingType, messageId, o
           />
         )}
       </Suspense>
+      </DynamicCardBoundary>
     </div>
   )
 }
