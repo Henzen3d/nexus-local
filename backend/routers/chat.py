@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import time
 import uuid
@@ -1276,29 +1277,33 @@ async def _run_turn(
     # ── Poda do histórico ao orçamento de entrada do modelo ─────────
     # Antes, a conversa inteira era enviada a cada turno: conversas longas
     # estouravam o context_length (HTTP 400/413) e o custo crescia a cada mensagem.
-    try:
-        input_budget = await resolve_input_budget(db, model_id, provider_id)
-        history, trimmed_count = trim_history_to_budget(
-            history, input_budget, reserved_tokens=estimate_tokens(system_instruction),
-        )
-        if trimmed_count:
-            req_ctx.set_memo("history_trimmed", trimmed_count)
+    fusion_history = copy.deepcopy(history) if fusion_mode else None
+    if not fusion_mode:
+        try:
+            input_budget = await resolve_input_budget(db, model_id, provider_id)
+            history, trimmed_count = trim_history_to_budget(
+                history, input_budget, reserved_tokens=estimate_tokens(system_instruction),
+            )
+            if trimmed_count:
+                req_ctx.set_memo("history_trimmed", trimmed_count)
+                await ws.send_json({
+                    "type": "history_trimmed",
+                    "removed": trimmed_count,
+                    "kept": len(history),
+                    "reason": "budget",
+                })
+        except Exception:
+            logger.warning("Falha ao podar histórico; enviando completo", exc_info=True)
+            from backend.orchestration.context_window import history_after_trim_failure
+            history = history_after_trim_failure(history)
             await ws.send_json({
                 "type": "history_trimmed",
-                "removed": trimmed_count,
+                "removed": "unknown",
                 "kept": len(history),
-                "reason": "budget",
+                "reason": "trim_failed",
             })
-    except Exception:
-        logger.warning("Falha ao podar histórico; enviando completo", exc_info=True)
-        from backend.orchestration.context_window import history_after_trim_failure
-        history = history_after_trim_failure(history)
-        await ws.send_json({
-            "type": "history_trimmed",
-            "removed": "unknown",
-            "kept": len(history),
-            "reason": "trim_failed",
-        })
+    else:
+        history = fusion_history
 
     history = [{"role": "system", "content": system_instruction}] + history
 
@@ -1336,6 +1341,8 @@ async def _run_turn(
             active_turn=active_turn,
             active_project_id=active_project_id,
             use_memory=bool(use_memory),
+            bypass_cache=bool(bypass_cache),
+            attachment_ids=attachment_ids,
         )
         return
 

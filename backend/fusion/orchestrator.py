@@ -11,6 +11,19 @@ from backend.ranking.failover import FallbackRequirements, NoAvailableModelError
 from backend.logging_config import get_logger
 from backend.orchestration.artifacts import detect_artifacts, save_artifact
 from backend.providers.registry import get_provider, get_model_name
+from backend.fusion.judge_context import (
+    FusionBudgetExceededError,
+    JUDGE_BLOCK_MAX_CHARS,
+    JUDGE_START_RATIO,
+    JUDGE_TRUNCATION_MARK,
+    blind_and_permute_proposals,
+    build_budgeted_judge_messages,
+    cap_judge_block,
+    deduplicate_search_rows,
+    fit_proposer_messages_for_model,
+    prepare_proposer_messages,
+    select_judge_evidence,
+)
 from backend.fusion.metrics import (
     FusionTurnMetrics,
     get_current_fusion_metrics,
@@ -30,6 +43,117 @@ TIMEOUT_BUSCA_WEB = 20
 TIMEOUT_DETECCAO_CLAIMS = 30  # segundos — a detecção de claims não pode atrasar demais o Juiz
 TIMEOUT_JUIZ = 180  # segundos — evita que um Juiz travado segure o Fusion indefinidamente
 TIMEOUT_REFINAR = 45  # segundos — refino pré-fan-out não pode travar o Fusion inteiro
+
+# Flags experimentais (desligadas por padrão — F-08 / F-09)
+FUSION_EXACT_CACHE_ENABLED = False
+FUSION_TRIVIAL_SHORTCUT_ENABLED = False
+
+_FUSION_TRIVIAL_GREETING_RE = re.compile(
+    r"^(?:"
+    r"oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|como\s+vai|e\s+a[ií]|"
+    r"obrigad[oa]|valeu|"
+    r"hi|hello|hey|good\s+(?:morning|afternoon|evening)|thanks?|thank\s+you|"
+    r"hola|buenos\s+d[ií]as|buenas\s+(?:tardes|noches)|gracias|muchas\s+gracias"
+    r")[\s!.,]*$",
+    re.IGNORECASE,
+)
+
+_FUSION_TEMPORAL_RE = re.compile(
+    r"\b(?:hoje|agora|atual|atualmente|ontem|amanh[aã]|semana|m[eê]s|ano|recente|"
+    r"[uú]ltim[oa]s?|cota[çc][aã]o|pre[çc]o|clima|tempo|placar|not[ií]cia|"
+    r"today|now|current|currently|yesterday|tomorrow|latest|recent|price|weather|news|"
+    r"hoy|ahora|actual|ayer|ma[nñ]ana|precio|clima|noticias|202[4-9])\b",
+    re.IGNORECASE,
+)
+
+
+def is_fusion_trivial_greeting(
+    prompt: str | None,
+    history: list | None = None,
+    *,
+    active_project_id: str | None = None,
+    memory_used: bool = False,
+    attachment_ids: list[str] | None = None,
+    web_search: bool = False,
+    has_tools: bool = False,
+    custom_instruction: str | None = None,
+) -> bool:
+    """Classificador estrito de saudações/agradecimentos puros no primeiro turno (F-09)."""
+    if active_project_id or memory_used or attachment_ids or web_search or has_tools:
+        return False
+    if custom_instruction and str(custom_instruction).strip():
+        return False
+    if not prompt or not isinstance(prompt, str):
+        return False
+
+    p = prompt.strip()
+    if not p or len(p) > 40 or "?" in p or any(ch.isdigit() for ch in p):
+        return False
+
+    if history:
+        user_turns = [m for m in history if isinstance(m, dict) and m.get("role") == "user"]
+        assistant_turns = [m for m in history if isinstance(m, dict) and m.get("role") == "assistant"]
+        if len(user_turns) > 1 or assistant_turns:
+            return False
+        for m in history:
+            if isinstance(m, dict) and isinstance(m.get("content"), list):
+                if any(isinstance(part, dict) and part.get("type") == "image_url" for part in m["content"]):
+                    return False
+
+    return bool(_FUSION_TRIVIAL_GREETING_RE.match(p))
+
+
+def _is_fusion_cache_eligible(
+    *,
+    user_id: str | None,
+    bypass_cache: bool,
+    grounding_enabled: bool,
+    force_grounding: bool,
+    web_search_used: bool,
+    web_search_already_done: bool,
+    attachment_ids: list[str] | None,
+    history: list,
+    prompt: str,
+) -> bool:
+    if not user_id or bypass_cache:
+        return False
+    if grounding_enabled or force_grounding or web_search_used or web_search_already_done:
+        return False
+    if attachment_ids:
+        return False
+    for m in history or []:
+        if isinstance(m, dict) and isinstance(m.get("content"), list):
+            if any(isinstance(part, dict) and part.get("type") == "image_url" for part in m["content"]):
+                return False
+    if _FUSION_TEMPORAL_RE.search(prompt or ""):
+        return False
+    return True
+
+
+def _build_fusion_cache_payload(
+    *,
+    prompt: str,
+    history: list,
+    snapshot: "FusionRuntimeSnapshot",
+    active_project_id: str | None,
+    use_memory: bool,
+    fallback_requirements: FallbackRequirements | None,
+) -> dict[str, Any]:
+    return {
+        "v": 1,
+        "judge_provider_id": snapshot.judge_provider_id,
+        "judge_model_id": snapshot.judge_model_id,
+        "judge_system_prompt": snapshot.judge_system_prompt,
+        "panel": [
+            (m.get("position", idx), m.get("provider_id"), m.get("model_id"))
+            for idx, m in enumerate(snapshot.models)
+        ],
+        "prompt": prompt,
+        "history": history,
+        "active_project_id": active_project_id,
+        "use_memory": bool(use_memory),
+        "policy": getattr(fallback_requirements, "policy", None),
+    }
 
 SELF_CRITIQUE_SUFFIX = (
     "\n\n---\nApós responder normalmente, adicione uma linha final no formato:\n"
@@ -114,20 +238,6 @@ Siga este processo de raciocínio internamente, mas NÃO exponha essas etapas na
    para seu raciocínio interno.
 
 Retorne apenas a resposta final em Markdown, direto ao usuário."""
-
-
-JUDGE_BLOCK_MAX_CHARS = 4000
-JUDGE_START_RATIO = 0.65  # fração do limite reservada ao início
-JUDGE_TRUNCATION_MARK = "\n…[truncado para o Juiz]"
-
-
-def cap_judge_block(text: str, limit: int = JUDGE_BLOCK_MAX_CHARS) -> str:
-    body = text or ""
-    if len(body) <= limit:
-        return body
-    start_chars = int(limit * JUDGE_START_RATIO)  # ~2600
-    end_chars = limit - start_chars - len(JUDGE_TRUNCATION_MARK)  # ~1385
-    return body[:start_chars] + JUDGE_TRUNCATION_MARK + body[-end_chars:]
 
 
 def judge_timeout_action(full_response: str) -> str:
@@ -508,7 +618,8 @@ async def _detectar_claims_verificaveis(
     que, se erradas, mudariam a resposta. Retorna lista de queries de busca (pode ser vazia)."""
 
     blocos = "\n\n".join(
-        f"--- {r['model_id']} ---\n{r['response'][:1500]}" for r in respostas_validas
+        f"--- {r.get('blind_label') or r['model_id']} ---\n{select_judge_evidence(r.get('response'), limit=1500)}"
+        for r in respostas_validas
     )
     prompt_deteccao = f"""Pergunta do usuário: "{pergunta}"
 
@@ -757,6 +868,40 @@ async def _refinar_pergunta(
         _release_generation_gate(j_provider_id, j_model_id, gate_ok)
 
 
+def _detect_prompt_language(prompt: str) -> str | None:
+    """Detecta o idioma provável do prompt para evitar falsos positivos cross-language."""
+    text = prompt or ""
+    if re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", text):
+        return "ja"
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko"
+
+    scores = {
+        "pt": len(re.findall(
+            r"\b(?:qual|quais|como|onde|quando|porque|por\s+que|quem|altura|portas|não|você|vocês|está|são|dos|das|delas?|deles?|isso|isto|aquilo|disso|disto|daquilo|nisso|nisto|naquilo|nelas?|neles?)\b|[ãõç]",
+            text, re.IGNORECASE,
+        )),
+        "es": len(re.findall(
+            r"\b(?:cuál|cuáles|qué|cómo|dónde|cuándo|quién|altura|puertas|esto|eso|aquello|está|son|las|los|una|unos|unas|del|para|con|sobre)\b|[¿¡ñáéíóúü]",
+            text, re.IGNORECASE,
+        )),
+        "fr": len(re.findall(
+            r"\b(?:quelle|quel|quels|quelles|est-il|qu'en|cela|ceci|ça|avec|pour|dans|hauteur|portes|des|une|les|est)\b|[àâêèéîôûùç]",
+            text, re.IGNORECASE,
+        )),
+        "de": len(re.findall(
+            r"\b(?:wie|was|wer|wo|wann|warum|welche|welcher|welches|sind|ist|hoch|türen|nicht|ich|wir|ein|eine|der|die|das|dies|es)\b|[äöüß]",
+            text, re.IGNORECASE,
+        )),
+        "en": len(re.findall(
+            r"\b(?:what|which|how|where|when|why|who|is|are|was|were|the|this|that|these|those|about|doors|height|of|for|with)\b",
+            text, re.IGNORECASE,
+        )),
+    }
+    best_lang, best_score = max(scores.items(), key=lambda item: item[1])
+    return best_lang if best_score > 0 else None
+
+
 def _precisa_refinar(prompt: str, history: list) -> bool:
     """Heurística rápida: só aciona o refinador se houver sinais de ambiguidade.
     Suporta todas as línguas de tradução ativa no sistema (PT, EN, ES, FR, DE, JA, KO)."""
@@ -765,33 +910,55 @@ def _precisa_refinar(prompt: str, history: list) -> bool:
     if len(user_msgs) <= 1:
         return False
 
-    # Padrões para línguas com limite de palavra (\b)
-    # (Português, Inglês, Espanhol, Francês, Alemão)
-    patterns_western = [
-        # Português
-        r'isso|isto|ele[s]?|ela[s]?|anterior|acima|aquilo|o mesmo|a mesma|o que disse|como mencionei|continue|continua|e quanto|sobre aquilo|nesse caso|desse jeito|esse tema|essa questão|do que falamos',
-        # English
-        r'this|that|it|he|she|they|him|her|them|above|former|latter|aforesaid|same|continue|go on|what about|about that|in this case|in that case|what I said|as I mentioned',
-        # Español
-        r'esto|eso|aquello|él|ella|ellos|ellas|anterior|arriba|lo mismo|la misma|continua|continúa|qué hay de|sobre eso|en este caso|en ese caso|lo que dije|como mencioné',
-        # Français
-        r'ceci|cela|ça|il|elle|ils|elles|le|la|les|lui|leur|précédent|ci-dessus|continuer|qu\'en est-il|à ce sujet|dans ce cas|ce que j\'ai dit|comme mentionné',
-        # Deutsch
-        r'dies|das|es|er|sie|ihm|ihn|ihnen|vorherige|oben|weiter|weitergehen|was ist mit|darüber|in diesem Fall|was ich gesagt habe|wie erwähnt'
-    ]
-    
-    combined_western = r'\b(' + '|'.join(patterns_western) + r')\b'
-    if re.search(combined_western, prompt, re.IGNORECASE):
-        return True
+    lang = _detect_prompt_language(prompt)
+
+    patterns_by_lang = {
+        "pt": (
+            r"isso|isto|disso|disto|nisso|nisto|ele[s]?|ela[s]?|del[ea]s?|nel[ea]s?|"
+            r"anterior|acima|aquilo|daquilo|naquilo|o mesmo|a mesma|o que disse|como mencionei|"
+            r"continue|continua|e quanto|sobre aquilo|nesse caso|desse jeito|esse tema|essa questão|do que falamos"
+        ),
+        "en": (
+            r"this|that|it|he|she|they|him|her|them|above|former|latter|aforesaid|same|"
+            r"continue|go on|what about|about that|in this case|in that case|what I said|as I mentioned"
+        ),
+        "es": (
+            r"esto|eso|aquello|él|ella|ellos|ellas|anterior|arriba|lo mismo|la misma|"
+            r"continua|continúa|qué hay de|sobre eso|en este caso|en ese caso|lo que dije|como mencioné"
+        ),
+        "fr": (
+            r"ceci|cela|ça|il|elle|ils|elles|lui|leur|précédent|ci-dessus|"
+            r"continuer|qu'en est-il|à ce sujet|dans ce cas|ce que j'ai dit|comme mentionné"
+        ),
+        "de": (
+            r"dies|das|es|er|sie|ihm|ihn|ihnen|vorherige|oben|"
+            r"weiter|weitergehen|was ist mit|darüber|in diesem Fall|was ich gesagt habe|wie erwähnt"
+        ),
+    }
+
+    if lang in patterns_by_lang:
+        if re.search(r"\b(" + patterns_by_lang[lang] + r")\b", prompt, re.IGNORECASE):
+            return True
+    elif lang not in ("ja", "ko"):
+        # Fallback neutro quando o idioma não foi identificado: evita artigos curtos ambíguos (das, es, le, la, les)
+        safe_western = [
+            patterns_by_lang["pt"],
+            patterns_by_lang["en"],
+            patterns_by_lang["es"],
+            patterns_by_lang["fr"],
+            r"dies|ihm|ihn|ihnen|vorherige|weiter|weitergehen|was ist mit|darüber|in diesem Fall|was ich gesagt habe|wie erwähnt",
+        ]
+        if re.search(r"\b(" + "|".join(safe_western) + r")\b", prompt, re.IGNORECASE):
+            return True
 
     # Padrões para línguas sem limite de palavra (Japonês, Coreano)
     patterns_asian = [
         # Japanese (これ, それ, あれ, 彼, 彼女, 前の, 続き, 続けて, さっき)
-        r'これ|それ|あれ|彼|彼女|前の|続き|続けて|さっき',
+        r"これ|それ|あれ|彼|彼女|前の|続き|続けて|さっき",
         # Korean (이것, 그것, 저것, 그, 그녀, 이전, 계속, 아까, 앞서)
-        r'이것|그것|저것|그|그녀|이전|계속|아까|앞서'
+        r"이것|그것|저것|그|그녀|이전|계속|아까|앞서",
     ]
-    combined_asian = '|'.join(patterns_asian)
+    combined_asian = "|".join(patterns_asian)
     if re.search(combined_asian, prompt):
         return True
 
@@ -840,6 +1007,8 @@ async def executar_fusion(
     active_turn: Any | None = None,
     active_project_id: str | None = None,
     use_memory: bool = False,
+    bypass_cache: bool = False,
+    attachment_ids: list[str] | None = None,
 ) -> FusionTurnResult:
     from backend.orchestration.ws_protocol import (
         StreamStartEvent,
@@ -1000,6 +1169,253 @@ async def executar_fusion(
         finally:
             await conn.close()
 
+        # ── F-08: Cache exato isolado do Fusion (desligado por padrão) ───────
+        cache_eligible = _is_fusion_cache_eligible(
+            user_id=user_id,
+            bypass_cache=bypass_cache,
+            grounding_enabled=grounding_enabled,
+            force_grounding=force_grounding,
+            web_search_used=web_search_used,
+            web_search_already_done=web_search_already_done,
+            attachment_ids=attachment_ids,
+            history=history,
+            prompt=prompt,
+        )
+        cache_payload: dict[str, Any] | None = None
+        if FUSION_EXACT_CACHE_ENABLED and cache_eligible:
+            from backend.cache.manager import cache_manager
+            cache_payload = _build_fusion_cache_payload(
+                prompt=prompt,
+                history=history,
+                snapshot=snapshot,
+                active_project_id=active_project_id,
+                use_memory=bool(use_memory),
+                fallback_requirements=fallback_requirements,
+            )
+            hit = await cache_manager.get_exact_fusion(
+                judge_model_id, cache_payload, user_id=user_id
+            )
+            if hit and hit.response:
+                try:
+                    cached_obj = json.loads(hit.response)
+                    cached_text = str(cached_obj.get("public_text") or "")
+                except Exception:
+                    cached_text = ""
+                if cached_text:
+                    metrics.cache_hit = True
+                    assistant_msg_id = assistant_message_id or str(uuid.uuid4())
+                    await safe_send_json(dump_ws_event(StreamStartEvent(
+                        conversation_id=conversation_id,
+                        turn_id=turn_id,
+                        from_cache=True,
+                        model_id=judge_model_id,
+                        provider_id=judge_provider_id,
+                    )))
+                    await safe_send_json(dump_ws_event(StreamTokenEvent(content=cached_text)))
+                    cdb = await get_db()
+                    try:
+                        await cdb.execute(
+                            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, turn_status)
+                               VALUES (?, ?, 'assistant', ?, ?, ?, 'completed') ON CONFLICT(id) DO NOTHING""",
+                            (assistant_msg_id, conversation_id, cached_text, judge_model_id, judge_provider_id),
+                        )
+                        await cdb.execute(
+                            "UPDATE conversations SET updated_at = datetime('now') WHERE id = ?",
+                            (conversation_id,),
+                        )
+                        if request_id and user_id:
+                            from backend.database import upsert_chat_turn_state
+                            await upsert_chat_turn_state(
+                                cdb,
+                                user_id=user_id,
+                                request_id=request_id,
+                                conversation_id=conversation_id,
+                                project_id=active_project_id,
+                                user_message_id=user_msg_id,
+                                assistant_message_id=assistant_msg_id,
+                                status="completed",
+                                partial_content=cached_text,
+                                model_id=judge_model_id,
+                                provider_id=judge_provider_id,
+                                commit=False,
+                            )
+                        await cdb.commit()
+                        if active_turn is not None:
+                            active_turn.completed_committed = True
+                    finally:
+                        await cdb.close()
+                    metrics.mark_server_completed()
+                    await _send_terminal(
+                        build_stream_end_success(
+                            message_id=assistant_msg_id,
+                            conversation_id=conversation_id,
+                            turn_id=turn_id,
+                            from_cache=True,
+                            final_model_id=judge_model_id,
+                            final_provider_id=judge_provider_id,
+                        ),
+                        outcome="success",
+                        reason="cache_hit",
+                    )
+                    return FusionTurnResult(
+                        outcome="success",
+                        reason="cache_hit",
+                        message_id=assistant_msg_id,
+                        public_text=cached_text,
+                        judge_model_id=judge_model_id,
+                        judge_provider_id=judge_provider_id,
+                    )
+
+        # ── F-09: Atalho experimental para saudações puras (desligado por padrão) ──
+        is_trivial_greeting_turn = is_fusion_trivial_greeting(
+            prompt,
+            history,
+            active_project_id=active_project_id,
+            memory_used=bool(use_memory),
+            attachment_ids=attachment_ids,
+            web_search=bool(force_grounding or web_search_used or grounding_enabled),
+        )
+        if is_trivial_greeting_turn:
+            if not FUSION_TRIVIAL_SHORTCUT_ENABLED:
+                metrics.shortcut_used = "shadow:trivial_greeting"
+            else:
+                metrics.shortcut_used = "trivial_greeting_judge_only"
+                sc_gate_ok, sc_gate_reason = await _acquire_generation_gate(
+                    judge_provider_id, judge_model_id, reserve_for_judge_provider=None
+                )
+                if not sc_gate_ok:
+                    err_msg = f"Modelo Juiz indisponível ({sc_gate_reason})."
+                    await _persist_failure_state(
+                        status="failed", error_message=err_msg,
+                        judge_mid=judge_model_id, judge_pid=judge_provider_id,
+                    )
+                    await safe_send_json({"type": "error", "message": err_msg, **({"turn_id": turn_id} if turn_id else {})})
+                    await _send_terminal(
+                        build_stream_end_failure(
+                            reason=f"judge_unavailable:{sc_gate_reason}",
+                            outcome="error",
+                            conversation_id=conversation_id,
+                            turn_id=turn_id,
+                            finish_reason="error",
+                            message=err_msg,
+                        ),
+                        outcome="error",
+                        reason=f"judge_unavailable:{sc_gate_reason}",
+                    )
+                    return FusionTurnResult(
+                        outcome="error",
+                        reason=f"judge_unavailable:{sc_gate_reason}",
+                        judge_model_id=judge_model_id,
+                        judge_provider_id=judge_provider_id,
+                        error_message=err_msg,
+                    )
+
+                metrics.start_phase("judge")
+                sc_metric = metrics.start_attempt(
+                    role="judge",
+                    logical_attempt=1,
+                    original_model_id=judge_model_id,
+                    effective_model_id=judge_model_name or judge_model_id,
+                    provider_id=judge_provider_id,
+                )
+                sc_text = ""
+                sc_yielded = False
+                try:
+                    await safe_send_json(dump_ws_event(StreamStartEvent(
+                        conversation_id=conversation_id,
+                        turn_id=turn_id,
+                        from_cache=False,
+                        model_id=judge_model_id,
+                        provider_id=judge_provider_id,
+                    )))
+
+                    async def _stream_shortcut() -> str:
+                        nonlocal sc_yielded
+                        acc = ""
+                        async for tok in provider_juiz.stream_chat(model=judge_model_name, messages=history):
+                            s = str(tok)
+                            if s:
+                                if not sc_yielded:
+                                    metrics.mark_attempt_first_chunk(sc_metric)
+                                    sc_yielded = True
+                                acc += s
+                                await safe_send_json(dump_ws_event(StreamTokenEvent(content=s)))
+                        return acc
+
+                    sc_text = await asyncio.wait_for(_stream_shortcut(), timeout=TIMEOUT_JUIZ)
+                    await _record_fusion_success(judge_model_id, judge_provider_id)
+                    metrics.finish_attempt(sc_metric, outcome="success" if sc_text.strip() else "empty", provider=provider_juiz)
+                except asyncio.CancelledError:
+                    metrics.finish_attempt(sc_metric, outcome="cancelled", reason="cancelled", provider=provider_juiz)
+                    raise
+                except Exception as exc:
+                    classification, http_status = await _record_fusion_failure(
+                        judge_model_id, judge_provider_id, exc,
+                        api_key=getattr(provider_juiz, "api_key", None), has_yielded=sc_yielded,
+                    )
+                    err_reason = classification.get("reason") or "judge_error"
+                    metrics.finish_attempt(sc_metric, outcome="error", reason=err_reason, http_status=http_status, provider=provider_juiz)
+                    raise
+                finally:
+                    _release_generation_gate(judge_provider_id, judge_model_id, sc_gate_ok)
+                    metrics.end_phase("judge")
+
+                assistant_msg_id = assistant_message_id or str(uuid.uuid4())
+                sdb = await get_db()
+                try:
+                    await sdb.execute(
+                        """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, turn_status)
+                           VALUES (?, ?, 'assistant', ?, ?, ?, 'completed') ON CONFLICT(id) DO NOTHING""",
+                        (assistant_msg_id, conversation_id, sc_text, judge_model_id, judge_provider_id),
+                    )
+                    await sdb.execute(
+                        "UPDATE conversations SET updated_at = datetime('now') WHERE id = ?",
+                        (conversation_id,),
+                    )
+                    if request_id and user_id:
+                        from backend.database import upsert_chat_turn_state
+                        await upsert_chat_turn_state(
+                            sdb,
+                            user_id=user_id,
+                            request_id=request_id,
+                            conversation_id=conversation_id,
+                            project_id=active_project_id,
+                            user_message_id=user_msg_id,
+                            assistant_message_id=assistant_msg_id,
+                            status="completed",
+                            partial_content=sc_text,
+                            model_id=judge_model_id,
+                            provider_id=judge_provider_id,
+                            commit=False,
+                        )
+                    await sdb.commit()
+                    if active_turn is not None:
+                        active_turn.completed_committed = True
+                finally:
+                    await sdb.close()
+                metrics.mark_server_completed()
+                await _send_terminal(
+                    build_stream_end_success(
+                        message_id=assistant_msg_id,
+                        conversation_id=conversation_id,
+                        turn_id=turn_id,
+                        from_cache=False,
+                        final_model_id=judge_model_id,
+                        final_provider_id=judge_provider_id,
+                    ),
+                    outcome="success",
+                    reason="trivial_greeting_shortcut",
+                )
+                return FusionTurnResult(
+                    outcome="success",
+                    reason="trivial_greeting_shortcut",
+                    message_id=assistant_msg_id,
+                    public_text=sc_text,
+                    judge_model_id=judge_model_id,
+                    judge_provider_id=judge_provider_id,
+                    positions=[],
+                )
+
         # ── Refinamento da Pergunta (condicional) ────────────────────────────
         # Só refina se houver sinais de ambiguidade (pronomes, referências a
         # contexto anterior). Perguntas auto-contidas pulam direto pro fan-out,
@@ -1022,17 +1438,13 @@ async def executar_fusion(
         })
         await safe_send_json({"type": "fusion_phase", "phase": "proposers"})
 
-        # Substituir no history apenas para os modelos (o bd ainda guarda o original)
-        history_para_modelos = [dict(m) for m in history]
-        if history_para_modelos and history_para_modelos[-1].get("role") == "user":
-            original_content = history_para_modelos[-1]["content"]
-            if isinstance(original_content, str):
-                history_para_modelos[-1]["content"] = original_content.replace(prompt, prompt_refinado)
-            elif isinstance(original_content, list):
-                # Caso seja multimodal (com imagens), substituímos na parte de texto
-                for part in original_content:
-                    if part.get("type") == "text":
-                        part["text"] = part["text"].replace(prompt, prompt_refinado)
+        # Prepara cópia isolada do histórico para os proposers sem mutar `history` original
+        proposer_base_messages = prepare_proposer_messages(
+            history,
+            original_prompt=prompt,
+            refined_prompt=prompt_refinado,
+            critique_suffix=SELF_CRITIQUE_SUFFIX,
+        )
 
         if prompt_refinado != prompt:
             await safe_send_json({
@@ -1063,35 +1475,18 @@ async def executar_fusion(
             last_was_fallback = False
             last_original_model_id: str | None = None
 
-            # Injeta a instrução de auto-crítica na última mensagem do usuário,
-            # usando o histórico já refinado (se foi).
-            history_com_critica = [dict(m) for m in history_para_modelos]
-            if history_com_critica and history_com_critica[-1].get("role") == "user":
-                last_content = history_com_critica[-1].get("content")
-                if isinstance(last_content, str):
-                    history_com_critica[-1]["content"] = last_content + SELF_CRITIQUE_SUFFIX
-                elif isinstance(last_content, list):
-                    new_parts = []
-                    appended = False
-                    for part in last_content:
-                        if isinstance(part, dict) and part.get("type") == "text" and not appended:
-                            new_parts.append({**part, "text": part.get("text", "") + SELF_CRITIQUE_SUFFIX})
-                            appended = True
-                        else:
-                            new_parts.append(part)
-                    if not appended:
-                        new_parts.append({"type": "text", "text": SELF_CRITIQUE_SUFFIX.strip()})
-                    history_com_critica[-1]["content"] = new_parts
-
             slot_dispatched = False
             for attempt in range(1, max_attempts + 1):
                 remaining = slot_deadline - time.monotonic()
-                if remaining <= 0.1:
+                if remaining <= 0.01:
+                    last_error_reason = last_error_reason or "timeout"
                     break
 
                 final_model_id = original_model_id
                 final_provider_id = modelo.get("provider_id") or ""
                 provider = None
+                model_name = original_model_id
+                history_com_critica: list[dict[str, Any]] = []
                 has_yielded = False
                 is_fallback = attempt > 1
                 attempt_metric = None
@@ -1099,79 +1494,106 @@ async def executar_fusion(
                 last_attempt_num = attempt
 
                 try:
-                    conn = await get_db()
-                    try:
-                        async with provider_lock:
-                            excluded_providers = {
-                                pid for pid, pos in reserved_providers.items() if pos != slot_position
-                            }
-                            try:
-                                resolved = await resolve_model_with_failover(
-                                    original_model_id,
-                                    conn,
-                                    failover_reason=last_failover_reason,
-                                    force_skip=(attempt > 1),
-                                    exclude_model_ids=attempted_models or None,
-                                    user_id=user_id,
-                                    requirements=fallback_requirements,
-                                    exclude_provider_ids=excluded_providers or None,
-                                )
-                            except TypeError:
-                                resolved = await resolve_model_with_failover(
-                                    original_model_id,
-                                    conn,
-                                    failover_reason=last_failover_reason,
-                                    force_skip=(attempt > 1),
-                                    exclude_model_ids=attempted_models or None,
-                                    user_id=user_id,
-                                    requirements=fallback_requirements,
-                                )
-                            if resolved.model_id in attempted_models:
-                                break
-                            if (
-                                resolved.provider_id in reserved_providers
-                                and reserved_providers[resolved.provider_id] != slot_position
-                            ):
-                                raise NoAvailableModelError(
-                                    f"Provedor '{resolved.provider_id}' reservado por outra posição."
-                                )
-                            # Atualiza reserva atômica desta posição
-                            for prev_pid, prev_pos in list(reserved_providers.items()):
-                                if prev_pos == slot_position and prev_pid != resolved.provider_id:
-                                    reserved_providers.pop(prev_pid, None)
-                            if resolved.provider_id:
-                                reserved_providers[resolved.provider_id] = slot_position
+                    async def _resolve_slot_db() -> bool:
+                        nonlocal final_model_id, final_provider_id, last_effective_model_id
+                        nonlocal last_effective_provider_id, is_fallback, last_was_fallback
+                        nonlocal last_original_model_id, provider, model_name, history_com_critica
+                        conn = await get_db()
+                        try:
+                            async with provider_lock:
+                                excluded_providers = {
+                                    pid for pid, pos in reserved_providers.items() if pos != slot_position
+                                }
+                                try:
+                                    resolved = await resolve_model_with_failover(
+                                        original_model_id,
+                                        conn,
+                                        failover_reason=last_failover_reason,
+                                        force_skip=(attempt > 1),
+                                        exclude_model_ids=attempted_models or None,
+                                        user_id=user_id,
+                                        requirements=fallback_requirements,
+                                        exclude_provider_ids=excluded_providers or None,
+                                    )
+                                except TypeError:
+                                    resolved = await resolve_model_with_failover(
+                                        original_model_id,
+                                        conn,
+                                        failover_reason=last_failover_reason,
+                                        force_skip=(attempt > 1),
+                                        exclude_model_ids=attempted_models or None,
+                                        user_id=user_id,
+                                        requirements=fallback_requirements,
+                                    )
+                                if resolved.model_id in attempted_models:
+                                    return False
+                                if (
+                                    resolved.provider_id in reserved_providers
+                                    and reserved_providers[resolved.provider_id] != slot_position
+                                ):
+                                    raise NoAvailableModelError(
+                                        f"Provedor '{resolved.provider_id}' reservado por outra posição."
+                                    )
+                                # Atualiza reserva atômica desta posição
+                                for prev_pid, prev_pos in list(reserved_providers.items()):
+                                    if prev_pos == slot_position and prev_pid != resolved.provider_id:
+                                        reserved_providers.pop(prev_pid, None)
+                                if resolved.provider_id:
+                                    reserved_providers[resolved.provider_id] = slot_position
 
-                        final_model_id = resolved.model_id
-                        final_provider_id = resolved.provider_id
-                        last_effective_model_id = final_model_id
-                        last_effective_provider_id = final_provider_id
-                        attempted_models.append(final_model_id)
+                            final_model_id = resolved.model_id
+                            final_provider_id = resolved.provider_id
+                            last_effective_model_id = final_model_id
+                            last_effective_provider_id = final_provider_id
+                            attempted_models.append(final_model_id)
 
-                        is_fallback = bool(resolved.was_failover or attempt > 1)
-                        last_was_fallback = is_fallback
-                        last_original_model_id = resolved.original_model_id if is_fallback else None
-                        await safe_send_json({
-                            "type": "fusion_status",
-                            "model_id": original_model_id,
-                            "position": slot_position,
-                            "resolved_model_id": final_model_id,
-                            "provider_id": final_provider_id,
-                            "attempt": attempt,
-                            "status": "running",
-                            "was_fallback": is_fallback,
-                            "original_model_id": last_original_model_id,
-                        })
+                            is_fallback = bool(resolved.was_failover or attempt > 1)
+                            last_was_fallback = is_fallback
+                            last_original_model_id = resolved.original_model_id if is_fallback else None
 
-                        provider = await get_provider(final_provider_id, conn, user_id=user_id)
-                        model_name = await get_model_name(final_model_id, conn)
-                    finally:
-                        await conn.close()
+                            provider = await get_provider(final_provider_id, conn, user_id=user_id)
+                            model_name = await get_model_name(final_model_id, conn)
+                            history_com_critica, _ = await fit_proposer_messages_for_model(
+                                conn,
+                                proposer_base_messages,
+                                model_id=final_model_id,
+                                provider_id=final_provider_id,
+                            )
+                            return True
+                        finally:
+                            await conn.close()
 
-                    gate_acquired, gate_reason = await _acquire_generation_gate(
-                        final_provider_id,
-                        final_model_id,
-                        reserve_for_judge_provider=judge_provider_id,
+                    slot_ready = await asyncio.wait_for(
+                        _resolve_slot_db(),
+                        timeout=max(0.01, slot_deadline - time.monotonic()),
+                    )
+                    if not slot_ready:
+                        break
+
+                    # Entrega WS fora do prazo da posição
+                    await safe_send_json({
+                        "type": "fusion_status",
+                        "model_id": original_model_id,
+                        "position": slot_position,
+                        "resolved_model_id": final_model_id,
+                        "provider_id": final_provider_id,
+                        "attempt": attempt,
+                        "status": "running",
+                        "was_fallback": is_fallback,
+                        "original_model_id": last_original_model_id,
+                    })
+
+                    gate_remaining = slot_deadline - time.monotonic()
+                    if gate_remaining <= 0.01:
+                        raise asyncio.TimeoutError()
+
+                    gate_acquired, gate_reason = await asyncio.wait_for(
+                        _acquire_generation_gate(
+                            final_provider_id,
+                            final_model_id,
+                            reserve_for_judge_provider=judge_provider_id,
+                        ),
+                        timeout=max(0.01, gate_remaining),
                     )
                     if not gate_acquired:
                         last_error_reason = gate_reason or "rate_limit_preventive"
@@ -1218,7 +1640,10 @@ async def executar_fusion(
                             texto += str(token)
                         return texto
 
-                    resposta = await asyncio.wait_for(_stream(), timeout=max(0.1, slot_deadline - time.monotonic()))
+                    stream_remaining = slot_deadline - time.monotonic()
+                    if stream_remaining <= 0.01:
+                        raise asyncio.TimeoutError()
+                    resposta = await asyncio.wait_for(_stream(), timeout=max(0.01, stream_remaining))
                     await _record_fusion_success(final_model_id, final_provider_id)
 
                     # Extrai a auto-crítica [CONFIANCA: ...] e valida que há conteúdo útil
@@ -1309,6 +1734,30 @@ async def executar_fusion(
                     except Exception:
                         pass
                     last_error_reason = "timeout"
+                    break
+
+                except FusionBudgetExceededError as budget_exc:
+                    last_error_reason = "input_budget_exceeded"
+                    if not slot_dispatched:
+                        metrics.rejected_positions += 1
+                    rej_budget = metrics.start_attempt(
+                        role="proposer",
+                        position=modelo.get("position"),
+                        logical_attempt=attempt,
+                        original_model_id=original_model_id,
+                        effective_model_id=final_model_id,
+                        provider_id=final_provider_id,
+                        was_failover=is_fallback,
+                        dispatched_to_provider=False,
+                    )
+                    metrics.finish_attempt(rej_budget, outcome="rejected_local", reason=last_error_reason)
+                    logger.warning(
+                        "fusion: orçamento de entrada excedido para %s (%s): %s",
+                        original_model_id, final_model_id, budget_exc,
+                    )
+                    if attempt < max_attempts and (slot_deadline - time.monotonic()) > 5.0:
+                        last_failover_reason = last_error_reason
+                        continue
                     break
 
                 except NoAvailableModelError:
@@ -1421,11 +1870,75 @@ async def executar_fusion(
                 "error_reason": last_error_reason,
             }
 
+        async def _run_slot_safe(modelo: dict, idx: int) -> dict:
+            try:
+                return await chamar_modelo(modelo)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("fusion: falha inesperada fora do loop de posição %s: %s", modelo.get("model_id"), exc, exc_info=True)
+                pos = modelo.get("position", idx)
+                err_payload = {
+                    "type": "fusion_status",
+                    "model_id": modelo["model_id"],
+                    "position": pos,
+                    "resolved_model_id": modelo["model_id"],
+                    "provider_id": modelo.get("provider_id") or "",
+                    "attempt": 1,
+                    "status": "error",
+                    "was_fallback": False,
+                    "original_model_id": None,
+                    "error_reason": "unexpected_slot_error",
+                }
+                await safe_send_json(err_payload)
+                return {
+                    **err_payload,
+                    "response": "",
+                    "confidence": None,
+                    "confidence_reason": None,
+                    "duration_ms": 0.0,
+                }
+
+        def _extract_value_tokens(text: str) -> set[str]:
+            return set(re.findall(r"[0-9a-zA-ZÀ-ÿ]{3,}", (text or "").lower()))
+
+        proposer_tasks = [asyncio.create_task(_run_slot_safe(m, idx)) for idx, m in enumerate(modelos)]
+        proposer_results_by_pos: dict[int, dict] = {}
+        valid_so_far: list[dict] = []
         try:
-            proposer_results = await asyncio.gather(*[chamar_modelo(m) for m in modelos])
+            for fut in asyncio.as_completed(proposer_tasks):
+                res_item = await fut
+                pos_key = int(res_item.get("position", len(proposer_results_by_pos)))
+                proposer_results_by_pos[pos_key] = res_item
+                if res_item.get("status") == "done" and res_item.get("response"):
+                    valid_so_far.append(res_item)
+                    if len(modelos) >= 3 and len(valid_so_far) == 2 and metrics.t2_quorum_ms is None:
+                        metrics.t2_quorum_ms = metrics.rel_ms()
         finally:
+            pending_tasks = [t for t in proposer_tasks if not t.done()]
+            if pending_tasks:
+                for t in pending_tasks:
+                    t.cancel()
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
             reserved_providers.clear()
             metrics.end_phase("proposers")
+
+        proposer_results = [
+            proposer_results_by_pos[m.get("position", idx)]
+            for idx, m in enumerate(modelos)
+            if m.get("position", idx) in proposer_results_by_pos
+        ]
+        if len(modelos) >= 3:
+            metrics.t3_panel_done_ms = metrics.rel_ms()
+            if len(valid_so_far) >= 3:
+                base_tokens = (
+                    _extract_value_tokens(valid_so_far[0].get("response", ""))
+                    | _extract_value_tokens(valid_so_far[1].get("response", ""))
+                )
+                third_tokens = _extract_value_tokens(valid_so_far[2].get("response", ""))
+                metrics.third_added_value = bool(third_tokens - base_tokens)
+            else:
+                metrics.third_added_value = False
         respostas_validas = [r for r in proposer_results if r["status"] == "done" and r["response"]]
         metrics.valid_positions = len(respostas_validas)
 
@@ -1455,6 +1968,11 @@ async def executar_fusion(
                 error_message=message,
             )
 
+        blinded_proposals = blind_and_permute_proposals(
+            respostas_validas,
+            seed_key=turn_id or request_id or conversation_id,
+        )
+
         # ── Grounding: detectar claims verificáveis e buscar na web ────────
         grounding_texto = ""
         grounding_unavailable = False
@@ -1465,7 +1983,7 @@ async def executar_fusion(
             try:
                 queries = await asyncio.wait_for(
                     _detectar_claims_verificaveis(
-                        provider_juiz, judge_model_name, prompt, respostas_validas
+                        provider_juiz, judge_model_name, prompt, blinded_proposals
                     ),
                     timeout=TIMEOUT_DETECCAO_CLAIMS,
                 )
@@ -1485,12 +2003,22 @@ async def executar_fusion(
                     "status": "searching",
                     "queries": queries,
                 })
-                resultados_busca = await asyncio.gather(
-                    *[_buscar_web(q, search_config) for q in queries], return_exceptions=False
-                )
+                search_tasks = [asyncio.create_task(_buscar_web(q, search_config)) for q in queries]
+                try:
+                    raw_search_batches = await asyncio.gather(*search_tasks, return_exceptions=True)
+                finally:
+                    pending_search = [t for t in search_tasks if not t.done()]
+                    if pending_search:
+                        for t in pending_search:
+                            t.cancel()
+                        await asyncio.gather(*pending_search, return_exceptions=True)
+                resultados_busca = [
+                    batch for batch in raw_search_batches
+                    if isinstance(batch, list)
+                ]
                 from backend.web_search.formatter import build_canonical_sources, format_search_results
 
-                search_rows = [row for batch in resultados_busca for row in batch]
+                search_rows = deduplicate_search_rows([row for batch in resultados_busca for row in batch])
                 fontes = build_canonical_sources(search_rows)
                 if fontes:
                     web_search_used = True
@@ -1511,18 +2039,7 @@ async def executar_fusion(
                 "found": bool(grounding_texto),
             })
 
-        # ── Monta mensagens do Juiz: system separado do conteúdo ───────────
-        def _cabecalho_resposta(r: dict) -> str:
-            if r.get("confidence"):
-                motivo = f" — {r['confidence_reason']}" if r.get("confidence_reason") else ""
-                return f"--- RESPOSTA: {r['model_id']} [CONFIANCA: {r['confidence']}{motivo}] ---"
-            return f"--- RESPOSTA: {r['model_id']} ---"
-
-        blocos = "\n\n".join([
-            f"{_cabecalho_resposta(r)}\n{cap_judge_block(r['response'])}"
-            for r in respostas_validas
-        ])
-
+        # ── Monta mensagens do Juiz: system separado do conteúdo, cego e orçado ───────────
         import datetime
         if client_timezone_offset is not None:
             try:
@@ -1533,60 +2050,54 @@ async def executar_fusion(
         else:
             current_date = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
 
-        mensagens_juiz = [dict(m) for m in history]
-        
-        judge_system_prompt_final = (
-            f"{judge_system_prompt}\n\n"
-            f"[INFORMAÇÃO DO SISTEMA]\n"
-            f"Data atual do sistema: {current_date}. Você deve usar esta data como referência para o tempo presente."
-        )
-
-        original_system = ""
-        if mensagens_juiz and mensagens_juiz[0].get("role") == "system":
-            original_system = mensagens_juiz[0].get("content") or ""
-
-        if original_system and original_system.strip():
-            combined_judge_system = (
-                f"{original_system.strip()}\n\n"
-                f"=== DIRETRIZES DO JUIZ DE CONSOLIDAÇÃO (FUSION JUDGE) ===\n"
-                f"{judge_system_prompt_final}"
-            )
-        else:
-            combined_judge_system = judge_system_prompt_final
-
-        if mensagens_juiz and mensagens_juiz[0].get("role") == "system":
-            mensagens_juiz[0]["content"] = combined_judge_system
-        else:
-            mensagens_juiz.insert(0, {"role": "system", "content": combined_judge_system})
-
-        # Anexa as respostas para consolidação na última mensagem do usuário
-        if mensagens_juiz and mensagens_juiz[-1].get("role") == "user":
-            extra_content = f"\n\n--- RESPOSTAS DOS MODELOS PARALELOS PARA CONSOLIDAÇÃO ---\n{blocos}"
-            if grounding_texto:
-                extra_content += (
-                    f"\n\n--- RESULTADOS DE BUSCA WEB (FACT-CHECKING POSTERIOR) ---\n"
-                    f"Priorize essas informações factuais sobre as respostas dos modelos:\n{grounding_texto}"
-                )
-            elif grounding_unavailable:
-                extra_content += (
-                    "\n\n[AVISO DE VERIFICAÇÃO FACTUAL]: A verificação factual solicitada na web não pôde "
-                    "ser realizada neste turno; sinalize eventuais incertezas e não cite fontes inexistentes."
-                )
-            
-            orig_content = mensagens_juiz[-1]["content"]
-            if isinstance(orig_content, str):
-                mensagens_juiz[-1]["content"] = orig_content + extra_content
-            elif isinstance(orig_content, list):
-                for part in reversed(orig_content):
-                    if part.get("type") == "text":
-                        part["text"] += extra_content
-                        break
-
-        # Recheca elegibilidade e adquire gate do Juiz antes da síntese
+        # Recheca elegibilidade e constrói mensagens orçadas do Juiz antes da síntese
         conn_j = await get_db()
         try:
             j_ok, j_reason, j_retry = await _check_judge_eligibility(
                 conn_j, judge_model_id, judge_provider_id, user_id
+            )
+            if j_ok:
+                mensagens_juiz, _ = await build_budgeted_judge_messages(
+                    conn_j,
+                    history,
+                    judge_model_id=judge_model_id,
+                    judge_provider_id=judge_provider_id,
+                    original_prompt=prompt,
+                    blinded_proposals=blinded_proposals,
+                    judge_system_prompt=judge_system_prompt,
+                    current_date=current_date,
+                    grounding_texto=grounding_texto,
+                    grounding_unavailable=grounding_unavailable,
+                )
+        except FusionBudgetExceededError as budget_exc:
+            err_msg = str(budget_exc)
+            await _persist_failure_state(
+                status="failed",
+                error_message=err_msg,
+                judge_mid=judge_model_id,
+                judge_pid=judge_provider_id,
+            )
+            await safe_send_json({"type": "error", "message": err_msg, **({"turn_id": turn_id} if turn_id else {})})
+            await _send_terminal(
+                build_stream_end_failure(
+                    reason="judge_input_budget_exceeded",
+                    outcome="error",
+                    conversation_id=conversation_id,
+                    turn_id=turn_id,
+                    finish_reason="error",
+                    message=err_msg,
+                ),
+                outcome="error",
+                reason="judge_input_budget_exceeded",
+            )
+            return FusionTurnResult(
+                outcome="error",
+                reason="judge_input_budget_exceeded",
+                judge_model_id=judge_model_id,
+                judge_provider_id=judge_provider_id,
+                sources=web_search_sources or [],
+                positions=proposer_results,
+                error_message=err_msg,
             )
         finally:
             await conn_j.close()
@@ -2085,6 +2596,26 @@ async def executar_fusion(
                 error_message=message,
                 is_partial=True,
             )
+
+        if (
+            FUSION_EXACT_CACHE_ENABLED
+            and cache_eligible
+            and cache_payload is not None
+            and full_response
+            and not judge_partial_timeout
+            and not artifacts_list
+            and not any(p.get("was_fallback") for p in proposer_results)
+        ):
+            try:
+                from backend.cache.manager import cache_manager
+                await cache_manager.set_exact_fusion(
+                    judge_model_id,
+                    cache_payload,
+                    json.dumps({"public_text": full_response}, ensure_ascii=False),
+                    user_id=user_id,
+                )
+            except Exception:
+                logger.debug("fusion exact cache write failed", exc_info=True)
 
         await _send_terminal(
             build_stream_end_success(

@@ -491,12 +491,33 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
             if item["role"] == "assistant" and len(m) > 16 and m[16]:
                 fdata = _loads(m[16])
                 if isinstance(fdata, dict):
+                    raw_statuses = fdata.get("statuses") or []
+                    normalized_statuses = []
+                    if isinstance(raw_statuses, list):
+                        for idx, st in enumerate(raw_statuses):
+                            if not isinstance(st, dict):
+                                continue
+                            item_st = dict(st)
+                            if item_st.get("position") is None:
+                                item_st["position"] = idx
+                            if item_st.get("provider_id") is None:
+                                item_st["provider_id"] = ""
+                            if item_st.get("was_fallback") is None:
+                                item_st["was_fallback"] = False
+                            if item_st.get("resolved_model_id") is None:
+                                item_st["resolved_model_id"] = item_st.get("model_id")
+                            item_st.setdefault("original_model_id", None)
+                            if item_st.get("attempt") is None:
+                                item_st["attempt"] = 1
+                            normalized_statuses.append(item_st)
                     built.append({
                         "id": f"fusion-{m[0]}",
                         "role": "fusion_status",
                         "content": "",
-                        "fusion_statuses": fdata.get("statuses", []),
+                        "fusion_statuses": normalized_statuses,
                         "fusion_judge_model_id": fdata.get("judge_model_id"),
+                        "fusion_judge_provider_id": fdata.get("judge_provider_id"),
+                        "fusion_is_partial": bool(fdata.get("is_partial", False)),
                         "fusion_grounding": fdata.get("grounding"),
                         "fusion_refined_prompt": fdata.get("refined_prompt"),
                         "created_at": m[4],
