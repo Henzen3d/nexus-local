@@ -86,14 +86,15 @@
 ### `T-02` — Sincronização de `<meta name="color-scheme">` e `storage` entre abas
 - **Achados:** `MWG-11`.
 - **Checklist:**
-  - [ ] Ler guias `dark-mode-toggle` e `dark-mode`.
-  - [ ] Atualizar `frontend/index.html:7` para `<meta name="color-scheme" content="light dark" />`.
-  - [ ] No script inline anti-FOUC de `frontend/index.html:20-31`, atualizar `meta[name="color-scheme"]` para `'light'`/`'dark'` quando salvo no `localStorage`, ou `'light dark'` quando `'system'`/ausente (mantendo `data-theme` resolvido para compatibilidade com os tokens atuais).
-  - [ ] Em `frontend/src/App.tsx:193-215`, manter `<meta name="color-scheme">` sincronizado com `theme` (`'system'` -> `'light dark'`, `'light'` -> `'light'`, `'dark'` -> `'dark'`) e adicionar listener `window.addEventListener('storage', ...)` para a chave `nexuslocal_theme`.
+  - [x] Ler guias `dark-mode-toggle` e `dark-mode`.
+  - [x] Atualizar `frontend/index.html:7` para `<meta name="color-scheme" content="light dark" />`.
+  - [x] No script inline anti-FOUC de `frontend/index.html:20-31`, atualizar `meta[name="color-scheme"]` para `'light'`/`'dark'` quando salvo no `localStorage`, ou `'light dark'` quando `'system'`/ausente (mantendo `data-theme` resolvido para compatibilidade com os tokens atuais).
+  - [x] Em `frontend/src/App.tsx:193-215`, manter `<meta name="color-scheme">` sincronizado com `theme` (`'system'` -> `'light dark'`, `'light'` -> `'light'`, `'dark'` -> `'dark'`) e adicionar listener `window.addEventListener('storage', ...)` para a chave `nexuslocal_theme` (sincronizando via `syncThemeFromStorage` sem regravar `localStorage`; teste manual interativo em duas abas no navegador não executado — verificado estruturalmente).
 - **Arquivos tocados:** `frontend/index.html`, `frontend/src/App.tsx`, `frontend/src/store/useStore.ts` (se precisar sincronizar store no evento `storage`).
 - **Critério de aceite:** `legacy-scan frontend/index.html` reporta 0 achados de `dark-mode-toggle`; alternar tema atualiza `meta[name="color-scheme"]` e sincroniza entre abas; zero alteração visual.
 - **Como testar:** `npx modern-web-guidance legacy-scan frontend/index.html --json`, `npm run build`, `npm test`, teste manual de troca Claro/Escuro/Sistema em duas abas.
 - **Como reverter:** `git revert <commit-T-02>`.
+- **Resultado da verificação:** `legacy-scan index.html --json`: 0 achados (`totalFindings: 0`); `legacy-scan src/App.tsx --json`: 0 achados (`totalFindings: 0`); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 210/210 PASS (188 unitários + 22 UI); `npm run check:i18n:all`: PASS (1539 chaves em 8 locales, 0 faltando). Teste manual interativo em duas abas no navegador não executado nesta sessão (fluxo do evento `storage` e `syncThemeFromStorage` verificado estruturalmente).
 
 ### `T-03` — Substituição de cópia antes de `.sort()` por `.toSorted()`
 - **Achados:** `MWG-10` *(depende da Decisão #2 sobre `tsconfig.json`)*.

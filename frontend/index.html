@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#1f1f1e" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -20,10 +20,15 @@
     <script>
       (function() {
         try {
-          var saved = localStorage.getItem('nexuslocal_theme');
+          var saved = null;
+          try {
+            saved = localStorage.getItem('nexuslocal_theme');
+          } catch (err) {}
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var theme = (saved === 'light' || saved === 'dark') ? saved : (prefersDark ? 'dark' : 'light');
           document.documentElement.setAttribute('data-theme', theme);
+          var metaColorScheme = document.querySelector('meta[name="color-scheme"]');
+          if (metaColorScheme) metaColorScheme.setAttribute('content', (saved === 'light' || saved === 'dark') ? saved : 'light dark');
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', theme === 'light' ? '#ffffff' : '#1f1f1e');
         } catch (e) {}

@@ -373,6 +373,7 @@ interface AppState {
   projectNameById: Record<string, string>
   setProjectName: (id: string, name: string) => void
   setTheme: (theme: 'light' | 'dark' | 'system') => void
+  syncThemeFromStorage: (theme: 'light' | 'dark' | 'system') => void
   setChatFont: (font: 'sans' | 'serif' | 'mono') => void
   setLocale: (locale: string) => void
   setModelSortMode: (mode: 'ranking' | 'alphabetical') => void
@@ -2180,6 +2181,9 @@ export const useStore = create<AppState>((set, get) => {
     })),
   setTheme: (theme) => {
     localStorage.setItem('nexuslocal_theme', theme)
+    set({ theme })
+  },
+  syncThemeFromStorage: (theme) => {
     set({ theme })
   },
   setChatFont: (chatFont) => {

@@ -198,6 +198,10 @@ export default function App() {
         resolvedTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
       }
       root.setAttribute('data-theme', resolvedTheme)
+      const metaColorScheme = document.querySelector('meta[name="color-scheme"]')
+      if (metaColorScheme) {
+        metaColorScheme.setAttribute('content', theme === 'system' ? 'light dark' : theme)
+      }
       const meta = document.querySelector('meta[name="theme-color"]')
       if (meta) {
         meta.setAttribute('content', resolvedTheme === 'light' ? '#ffffff' : '#1f1f1e')
@@ -213,6 +217,21 @@ export default function App() {
       return () => media.removeEventListener('change', listener)
     }
   }, [theme])
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.storageArea && e.storageArea !== window.localStorage) return
+      if (e.key !== 'nexuslocal_theme' && e.key !== null) return
+      const raw = e.key === null ? null : e.newValue
+      const next: 'light' | 'dark' | 'system' =
+        raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system'
+      if (useStore.getState().theme !== next) {
+        useStore.getState().syncThemeFromStorage(next)
+      }
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-chat-font', chatFont)
