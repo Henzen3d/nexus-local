@@ -150,15 +150,16 @@
 - **Resultado da verificação:** `legacy-scan` em `src/lib/clipboard.ts`, `src/components/CodeBlock.tsx`, `src/components/UserMemoryPanel.tsx` e `src/components/MessageBubble.tsx`: 0 achados (`totalFindings: 0` em todos); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 217/217 PASS (195 unitários incluindo `clipboard.test.ts`, `markdownResilience.test.ts` e `scrollPolicy.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando).
 
 ### `T-07` — Auto-ajuste de Textarea do Composer com `field-sizing: content`
-- **Achados:** `MWG-02` *(depende da Decisão #1)*.
+- **Achados:** `MWG-02` *(Decisão #1 Opção A aprovada — guarda `CSS.supports` + preservação de `isMultiline`)*.
 - **Checklist:**
-  - [ ] Ler guia `form-fields-automatically-fit-contents`.
-  - [ ] Aplicar `field-sizing: content; height: auto;` em `.composer-textarea-inline` e `.composer-multiline-container .composer-textarea` (`index.css:3346-3402`) mantendo `min-height: 24px`, `max-height: 200px` e `width: 100%` / `flex: 1`.
-  - [ ] Em `MessageInput.tsx:276-283`, condicionar a manipulação imperativa de `ta.style.height` a `!CSS.supports('field-sizing', 'content')` (ou `ResizeObserver` apenas para o estado visual `isMultiline` de scrollbar).
+  - [x] Ler guia `form-fields-automatically-fit-contents`.
+  - [x] Aplicar `field-sizing: content; height: auto;` em `.composer-textarea-inline` e `.composer-multiline-container .composer-textarea` (`index.css`) mantendo `min-height: 24px`, `max-height: 200px` e `width: 100%` / `flex: 1`.
+  - [x] Em `MessageInput.tsx`, condicionar a manipulação imperativa de `ta.style.height` a `!supportsFieldSizing` (`CSS.supports('field-sizing', 'content')`), preservando `isMultiline` em ambos os ramos (com `ResizeObserver` protegido por `typeof ResizeObserver !== 'undefined'` e classe `.is-multiline` aplicada também em `.composer-textarea-inline`).
 - **Arquivos tocados:** `frontend/src/components/MessageInput.tsx`, `frontend/src/index.css`.
 - **Critério de aceite:** `legacy-scan frontend/src/components/MessageInput.tsx` retorna 0 achados (rubrica `dropWhen` reconhece guarda `CSS.supports("field-sizing", "content")`); comportamento visual idêntico até o limite de 200px em compact e empty mode.
 - **Como testar:** `npx modern-web-guidance legacy-scan frontend/src/components/MessageInput.tsx --json`, `npm run build`, `npm test`, teste manual digitando múltiplas linhas e colando texto longo.
 - **Como reverter:** `git revert <commit-T-07>`.
+- **Resultado da verificação:** `legacy-scan src/components/MessageInput.tsx --json`: `totalFindings: 0` (0 achados); `legacy-scan src/index.css --json`: `totalFindings: 0` (0 achados); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 222/222 PASS (200 unitários incluindo `scrollPolicy.test.ts` com probes Node + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Teste manual interativo em navegador digitando múltiplas linhas/colando texto longo não executado nesta sessão (fluxo estrutural verificado).
 
 ### `T-08` — Acessibilidade Semântica e Foco Visível
 - **Achados:** `MWG-M03`.

@@ -273,14 +273,39 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
     }).catch(() => {})
   }, [])
 
-  // Auto-expansão vertical com teto estrito de 200px
+  // Auto-expansão vertical com teto estrito de 200px (CSS field-sizing: content quando suportado)
   useEffect(() => {
     const ta = textareaRef.current
     if (!ta) return
-    ta.style.height = 'auto'
-    const newHeight = Math.min(ta.scrollHeight, 200)
-    ta.style.height = `${newHeight}px`
-    setIsMultiline(ta.scrollHeight > 200 || (ta.scrollHeight > (isCompact ? 36 : 48) && text.includes('\n')))
+
+    const supportsFieldSizing =
+      typeof CSS !== 'undefined' &&
+      typeof CSS.supports === 'function' &&
+      CSS.supports('field-sizing', 'content')
+
+    const syncMultilineState = () => {
+      setIsMultiline(
+        ta.scrollHeight > 200 ||
+          (ta.scrollHeight > (isCompact ? 36 : 48) && text.includes('\n')),
+      )
+    }
+
+    if (!supportsFieldSizing) {
+      ta.style.height = 'auto'
+      const newHeight = Math.min(ta.scrollHeight, 200)
+      ta.style.height = `${newHeight}px`
+      syncMultilineState()
+      return
+    }
+
+    // Em browsers compatíveis com field-sizing: content, não muta ta.style.height
+    syncMultilineState()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      syncMultilineState()
+    })
+    ro.observe(ta)
+    return () => ro.disconnect()
   }, [text, isCompact])
 
   const ensureRouteReady = async (): Promise<string | null> => {
@@ -680,7 +705,7 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
             <textarea
               id="composer-input"
               ref={textareaRef}
-              className="composer-textarea composer-textarea-inline"
+              className={`composer-textarea composer-textarea-inline ${isMultiline ? 'is-multiline' : ''}`}
               value={text}
               onChange={(e) => {
                 setText(e.target.value)

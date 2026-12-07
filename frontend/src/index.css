@@ -3386,6 +3386,8 @@ html[data-theme="dark"] .input-card.compact-mode {
 .composer-textarea-inline {
   flex: 1;
   min-width: 0;
+  field-sizing: content;
+  height: auto;
   min-height: 24px;
   max-height: 200px;
   padding: 3px 6px;
@@ -3416,6 +3418,8 @@ html[data-theme="dark"] .input-card.compact-mode {
 
 .composer-multiline-container .composer-textarea {
   width: 100%;
+  field-sizing: content;
+  height: auto;
   padding: 2px 4px 2px 4px;
   resize: none;
   border: none;
