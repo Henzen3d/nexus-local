@@ -1618,6 +1618,18 @@ html[data-theme="light"] .model-group {
   box-sizing: border-box;
 }
 
+/* T-10 / MWG-M09 — Adia layout e pintura das mensagens antigas fora da viewport.
+   As 3 últimas mensagens e a bolha "generating" ficam sempre renderizadas para
+   preservar o scrollIntoView do stream (scrollPolicy.test.ts) e a pintura do turno
+   em andamento. `auto` memoriza a altura real depois do primeiro render. */
+@supports (content-visibility: auto) {
+  .messages-area .message:nth-last-child(n + 4):not(.generating) {
+    content-visibility: auto;
+    /* width sem tamanho intrínseco; height estimada em 120px no primeiro render */
+    contain-intrinsic-size: auto none auto 120px;
+  }
+}
+
 @media (max-width: 1024px) {
   .message {
     max-width: 680px; /* Tablet (Fase 9.1) */

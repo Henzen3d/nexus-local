@@ -191,13 +191,14 @@
 ### `T-10` — Otimizações Avançadas Condicionais (`content-visibility` / Tokens `light-dark()` / SW `clientsClaim`)
 - **Achados:** `MWG-M09`, `MWG-M12` *(dependem das Decisões #7, #3 e #8; executar apenas os itens aprovados pelo usuário)*.
 - **Checklist:**
-  - [ ] *(Se Decisão #7 aprovada)* Ler `defer-rendering-heavy-content`; aplicar `content-visibility: auto; contain-intrinsic-size: auto none auto 120px;` em `.message` preservando comportamento de `scrollIntoView` (`scrollPolicy.test.ts`).
-  - [ ] *(Se Decisão #3 aprovada)* Ler `dark-mode` e `dark-mode-toggle`; migrar variáveis de cor para `light-dark()` com `:root { color-scheme: light dark; &:has(> head > meta[name="color-scheme"][content="dark"]) ... }` e atualizar `themeBridge.ts` / `exportStandalone.ts`.
-  - [ ] *(Se Decisão #8 aprovada)* Adicionar `clientsClaim()` em `frontend/src/sw.ts`.
-- **Arquivos tocados:** Conforme decisões aprovadas (`index.css`, `themeBridge.ts`, `exportStandalone.ts`, `sw.ts`).
+  - [x] *(Decisão #7 aprovada)* Ler `defer-rendering-heavy-content`; aplicar `content-visibility: auto; contain-intrinsic-size: auto none auto 120px;` em `.message` preservando comportamento de `scrollIntoView` (`scrollPolicy.test.ts`).
+  - [ ] *(Decisão #3 **não** aprovada — Opção A mantida)* Migração de tokens para `light-dark()` / `MWG-M12` não executada; `index.css`, `themeBridge.ts` e `exportStandalone.ts` permanecem com `html[data-theme]`.
+  - [x] *(Decisão #8 aprovada)* Adicionar `clientsClaim()` em `frontend/src/sw.ts`.
+- **Arquivos tocados:** `frontend/src/index.css`, `frontend/src/sw.ts`, `frontend/src/lib/renderBudget.test.ts` (novo).
 - **Critério de aceite:** `npm run build` e `npm test` (incluindo `themeBridge.test.ts`, `exportStandalone.test.ts`, `scrollPolicy.test.ts`) passam 100%; comportamento visual preservado.
 - **Como testar:** `npm run build`, `npm test`, `npm run check:i18n:all`, inspeção visual Claro/Escuro/Sistema e envio de mensagens em conversa longa.
 - **Como reverter:** `git revert <commit-T-10>`.
+- **Resultado da verificação:** `legacy-scan src/index.css --json`: `totalFindings: 0`; `legacy-scan src/sw.ts --json`: `totalFindings: 0`; `npm run build` (`prebuild` + `tsc && vite build` + PWA `injectManifest`): PASS (0 erros TS, `contain-intrinsic-size:auto none auto 120px` preservado no CSS minificado); `npm test`: 231/231 PASS (206 unitários incluindo `src/lib/renderBudget.test.ts` com 2 testes + 25 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Implementação de `content-visibility: auto` restrita a `.messages-area .message:nth-last-child(n + 4):not(.generating)` dentro de `@supports (content-visibility: auto)` — as 3 últimas mensagens e a bolha `generating` ficam sempre renderizadas, o que mantém intactos o `scrollIntoView` do stream (`scrollPolicy.test.ts`) e a pintura do turno em andamento. Observação de risco residual: `content-visibility: auto` implica `contain: paint`, portanto tooltips (`data-tooltip`) de mensagens antigas podem ser recortados na borda da bolha; `contain-intrinsic-size` com `auto` memoriza a altura real após o primeiro render para evitar saltos de barra de rolagem. Teste manual em navegador (rolagem de conversa longa, teclado atravessando blocos adiados e atualização do SW com aba aberta) não executado nesta sessão.
 
 ---
 
@@ -257,6 +258,6 @@ Para evitar conflitos de escrita nos mesmos arquivos (especialmente `index.css`,
 ## 7. Registro da Fase 2
 
 - Branch: `chore/mwg-modernizacao`
-- Tarefas concluídas: `T-01`, `T-02`, `T-03`, `T-04`, `T-05`, `T-06`, `T-07`, `T-08`, `T-09` (1 tarefa = 1 commit). `T-10` pendente de decisão (`#7` `content-visibility`, `#3` `light-dark()`/`MWG-M12`, `#8` `clientsClaim()`).
-- Saldo final do `legacy-scan`: `frontend/src/components` → 0 achados em 66 arquivos; `frontend/src/index.css` → 0 achados; `frontend/index.html` → 0 achados; `frontend/src/lib/clipboard.ts` e `frontend/src/lib/modalDialog.ts` → 0 achados. Achados fora de escopo mantidos por decisão explícita: `MWG-M10` (tooltips/Anchor Positioning, Decisão #6 — adiado), `MWG-M02` remanescente apenas em overlays não-modais de dropdowns (`ChatWindow.tsx`, `Sidebar.tsx`, `RankBadge.tsx`) e `NotificationBell.tsx` (popover ancorado com `role="dialog"`).
-- Estado dos testes ao final da Onda 3: `npm run build` PASS (0 erros TS), `npm test` 229/229 PASS (204 unitários + 25 UI), `npm run check:i18n:all` PASS (1540 chaves em 8 locales).
+- Tarefas concluídas: `T-01` … `T-10` (1 tarefa = 1 commit). Em `T-10` foram executados os itens aprovados: Decisão #7 (`content-visibility` em `.message`) e Decisão #8 (`clientsClaim()` no SW); a Decisão #3 (`light-dark()` / `MWG-M12`) **não** foi aprovada e permanece fora do escopo.
+- Saldo final do `legacy-scan`: `frontend/src/components` → 0 achados em 66 arquivos; `frontend/src/index.css` → 0 achados; `frontend/index.html` → 0 achados; `frontend/src/lib/clipboard.ts`, `frontend/src/lib/modalDialog.ts` e `frontend/src/sw.ts` → 0 achados. Achados fora de escopo mantidos por decisão explícita: `MWG-M10` (tooltips/Anchor Positioning, Decisão #6 — adiado), `MWG-M02` remanescente apenas em overlays não-modais de dropdowns (`ChatWindow.tsx`, `Sidebar.tsx`, `RankBadge.tsx`) e `NotificationBell.tsx` (popover ancorado com `role="dialog"`).
+- Estado dos testes ao final da Onda 4: `npm run build` PASS (0 erros TS), `npm test` 231/231 PASS (206 unitários + 25 UI), `npm run check:i18n:all` PASS (1540 chaves em 8 locales).
