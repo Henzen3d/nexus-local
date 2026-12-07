@@ -112,15 +112,16 @@
 ### `T-04` — CSS Moderno: `sibling-index()`, Scrollbars Padrão, `100dvh` e `prefers-reduced-motion`
 - **Achados:** `MWG-01`, `MWG-M04`, `MWG-M05`, `MWG-M11`.
 - **Checklist:**
-  - [ ] Ler guias `dynamic-sibling-animations`, `customize-scrollbar-color-and-thickness`, `responsive-design`, `motion`.
-  - [ ] Refatorar `.thinking-dots span` (`index.css:2542-2553`) com `@supports (animation-delay: calc(sibling-index() * 0.1s))` + fallback `:nth-child` em `@supports not (...)` + `@media (prefers-reduced-motion: reduce)`.
-  - [ ] Padronizar scrollbars (`index.css:1095-1227,4805-4818,17167`): `scrollbar-width` + `scrollbar-color` fora de `@supports`, e todas as regras `::-webkit-scrollbar*` encapsuladas em `@supports not (scrollbar-color: auto)` com `scrollbar-width: auto` na mesma classe.
-  - [ ] Parear `100vh` com `100dvh` nas ocorrências faltantes (`index.css:3909,5303,6171,6353,7505,11358,13555`).
-  - [ ] Auditar `@keyframes` e animações em `index.css` sem cobertura de `prefers-reduced-motion` (ex.: `.message.assistant.generating`) garantindo que terminem no estado final visível.
+  - [x] Ler guias `dynamic-sibling-animations`, `customize-scrollbar-color-and-thickness`, `responsive-design`, `motion`.
+  - [x] Refatorar `.thinking-dots span` (`index.css:2542-2553`) com `@supports (animation-delay: calc(sibling-index() * 0.1s))` + fallback `:nth-child` em `@supports not (...)` + `@media (prefers-reduced-motion: reduce)`.
+  - [x] Padronizar scrollbars (`index.css:1095-1227,4805-4818,17167`): `scrollbar-width` + `scrollbar-color` fora de `@supports`, e todas as regras `::-webkit-scrollbar*` encapsuladas em `@supports not (scrollbar-color: auto)` com `scrollbar-width: auto` na mesma classe.
+  - [x] Parear `100vh` com `100dvh` nas ocorrências faltantes (`index.css:3909,5303,6171,6353,7505,11358,13555`).
+  - [x] Auditar `@keyframes` e animações em `index.css` sem cobertura de `prefers-reduced-motion` (ex.: `.message.assistant.generating`) garantindo que terminem no estado final visível.
 - **Arquivos tocados:** `frontend/src/index.css`.
 - **Critério de aceite:** `legacy-scan frontend/src/index.css` retorna 0 achados; visual idêntico em tema claro e escuro; scrollbars com contraste ≥ 3:1; animações interrompidas/atenuadas com `prefers-reduced-motion: reduce`.
 - **Como testar:** `npx modern-web-guidance legacy-scan frontend/src/index.css --json`, `npm run build`, `npm test` (inclui `artifactAndUiResilience.test.ts` que verifica `prefers-reduced-motion` no `index.css`).
 - **Como reverter:** `git revert <commit-T-04>`.
+- **Resultado da verificação:** `legacy-scan src/index.css --json`: `totalFindings: 0` (0 achados across 38 guides / 52 rules); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 222/222 PASS (200 unitários incluindo `artifactAndUiResilience.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Verificação estrutural adicional: 0 ocorrências de `100vh` sem par `100dvh` e 0 regras `::-webkit-scrollbar*` fora de `@supports not (scrollbar-color: auto)`.
 
 ### `T-05` — Limpeza de Web APIs legadas (`unescape()` e `innerHTML = ""`) e Prioridade de Imagens
 - **Achados:** `MWG-M07`, `MWG-M08`.
