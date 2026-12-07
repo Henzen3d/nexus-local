@@ -27,6 +27,7 @@ import { GeneratedImage } from './ImageLightbox'
 import { stripDuplicateTrailingSources } from '../lib/sourceCards'
 import { sanitizeErrorText, stripSensitiveSecrets } from '../lib/sanitization'
 import { parseUtc } from '../lib/dates'
+import { copyToClipboard, nextStatusAnnouncement } from '../lib/clipboard'
 
 const REMARK_PLUGINS = [remarkGfm]
 const STALE_STREAM_STYLE: React.CSSProperties = { opacity: 0.92 }
@@ -660,6 +661,10 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
   }
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastCopyStatusRef = useRef('')
   const ttsPlay = useTtsPlay()
   const lastCacheHit = useStore((s) => s.lastCacheHit)
   const uiLevel = useStore((s) => s.uiLevel)
@@ -668,10 +673,39 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
   const setArtifactPanelOpen = useStore((s) => s.setArtifactPanelOpen)
   const loadArtifactHistory = useStore((s) => s.loadArtifactHistory)
 
-  const copy = () => {
-    navigator.clipboard.writeText(message.content)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  const copy = async () => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    const ok = await copyToClipboard(message.content)
+    const msg = nextStatusAnnouncement(
+      lastCopyStatusRef.current,
+      ok ? t('common.copied') : t('common.copyFailed'),
+    )
+    lastCopyStatusRef.current = msg
+    setCopyStatus(msg)
+    if (ok) {
+      setCopyFailed(false)
+      setCopied(true)
+      copyTimerRef.current = setTimeout(() => {
+        setCopied(false)
+        setCopyStatus('')
+      }, 2000)
+    } else {
+      setCopied(false)
+      setCopyFailed(true)
+      copyTimerRef.current = setTimeout(() => {
+        setCopyFailed(false)
+        setCopyStatus('')
+      }, 2000)
+    }
   }
 
   if (message.role === 'error') {
@@ -1081,12 +1115,27 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
           <AIMetadataDisplay metadata={metadata} visible={false} />
 
           <button
+            type="button"
             className="meta-copy-btn custom-tooltip-trigger"
             onClick={copy}
-            data-tooltip={copied ? t('common.copied') : t('common.copy')}
+            aria-label={
+              copied
+                ? t('common.copied')
+                : copyFailed
+                  ? t('common.copyFailed')
+                  : t('common.copy')
+            }
+            data-tooltip={
+              copied
+                ? t('common.copied')
+                : copyFailed
+                  ? t('common.copyFailed')
+                  : t('common.copy')
+            }
           >
-            {copied ? <Check size={12} className="text-success" /> : <Copy size={12} />}
+            {copied ? <Check size={12} className="text-success" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
           </button>
+          <span className="nexus-ui-sr-only" role="status">{copyStatus}</span>
           {message.role === 'assistant' && message.content && (
             <button
               className={`meta-copy-btn custom-tooltip-trigger ${

@@ -40,6 +40,7 @@ import type { MemorySummary, Provider } from '../types'
 import { useStore } from '../store/useStore'
 import { DreamPreviewModal } from './DreamPreviewModal'
 import { DreamJournalSection } from './DreamJournalSection'
+import { copyToClipboard, nextStatusAnnouncement } from '../lib/clipboard'
 
 interface MemoryFact {
   id: string
@@ -100,8 +101,18 @@ export function UserMemoryPanel() {
   const [importPrompt, setImportPrompt] = useState('')
   const [importPaste, setImportPaste] = useState('')
   const [importPromptCopied, setImportPromptCopied] = useState(false)
+  const [importPromptCopyFailed, setImportPromptCopyFailed] = useState(false)
+  const [importCopyStatus, setImportCopyStatus] = useState('')
+  const importCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const importLastStatusRef = useRef('')
   const [importingText, setImportingText] = useState(false)
   const [importPromptLoading, setImportPromptLoading] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      if (importCopyTimerRef.current) clearTimeout(importCopyTimerRef.current)
+    }
+  }, [])
 
   // Inline editing state (Phase 4)
   const [editingFactId, setEditingFactId] = useState<string | null>(null)
@@ -302,19 +313,31 @@ export function UserMemoryPanel() {
 
   const handleCopyImportPrompt = async () => {
     if (!importPrompt) return
-    try {
-      await navigator.clipboard.writeText(importPrompt)
+    if (importCopyTimerRef.current) {
+      clearTimeout(importCopyTimerRef.current)
+      importCopyTimerRef.current = null
+    }
+    const ok = await copyToClipboard(importPrompt)
+    const msg = nextStatusAnnouncement(
+      importLastStatusRef.current,
+      ok ? t('memory.importCopied') : t('common.copyFailed'),
+    )
+    importLastStatusRef.current = msg
+    setImportCopyStatus(msg)
+    if (ok) {
+      setImportPromptCopyFailed(false)
       setImportPromptCopied(true)
-      setTimeout(() => setImportPromptCopied(false), 2000)
-    } catch {
-      const ta = document.createElement('textarea')
-      ta.value = importPrompt
-      document.body.appendChild(ta)
-      ta.select()
-      document.execCommand('copy')
-      document.body.removeChild(ta)
-      setImportPromptCopied(true)
-      setTimeout(() => setImportPromptCopied(false), 2000)
+      importCopyTimerRef.current = setTimeout(() => {
+        setImportPromptCopied(false)
+        setImportCopyStatus('')
+      }, 2000)
+    } else {
+      setImportPromptCopied(false)
+      setImportPromptCopyFailed(true)
+      importCopyTimerRef.current = setTimeout(() => {
+        setImportPromptCopyFailed(false)
+        setImportCopyStatus('')
+      }, 2000)
     }
   }
 
@@ -2113,15 +2136,20 @@ export function UserMemoryPanel() {
                     borderRadius: 8,
                     border: '1px solid var(--hairline)',
                     background: 'var(--canvas)',
-                    color: 'var(--ink)',
+                    color: importPromptCopyFailed ? 'var(--danger, #e5484d)' : 'var(--ink)',
                     fontSize: 12,
                     fontWeight: 500,
                     cursor: 'pointer',
                   }}
                 >
-                  {importPromptCopied ? <Check size={13} /> : <Copy size={13} />}
-                  {importPromptCopied ? t('memory.importCopied') : t('memory.importCopyPrompt')}
+                  {importPromptCopied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {importPromptCopied
+                    ? t('memory.importCopied')
+                    : importPromptCopyFailed
+                      ? t('common.copyFailed')
+                      : t('memory.importCopyPrompt')}
                 </button>
+                <span className="nexus-ui-sr-only" role="status">{importCopyStatus}</span>
               </div>
             </div>
 

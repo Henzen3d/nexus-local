@@ -134,16 +134,17 @@
 - **Como reverter:** `git revert <commit-T-05>`.
 
 ### `T-06` — Helper Unificado de Cópia (`copy-button`)
-- **Achados:** `MWG-M06` *(depende da Decisão #5 sobre HTTP LAN)*.
+- **Achados:** `MWG-M06` *(Decisão #5 Opção A aprovada — fallback `execCommand` isolado para HTTP LAN)*.
 - **Checklist:**
-  - [ ] Ler guia `copy-button`.
-  - [ ] Extrair helper único `copyToClipboard(text: string): Promise<boolean>` em `frontend/src/lib/clipboard.ts` com `navigator.clipboard.writeText` + tratamento de erro (e fallback `execCommand` encapsulado com restauração de `activeElement` apenas se aprovado para ambientes LAN HTTP).
-  - [ ] Adotar o helper em `CodeBlock.tsx`, `UserMemoryPanel.tsx` e `MessageBubble.tsx` (eliminando unhandled rejection em `MessageBubble.tsx:672`).
-  - [ ] Adicionar `role="status"` fora do `<button>` para anúncio acessível de "Copiado" / falha sem desabilitar o botão durante o feedback.
-- **Arquivos tocados:** `frontend/src/lib/clipboard.ts` (novo + teste), `frontend/src/components/CodeBlock.tsx`, `frontend/src/components/UserMemoryPanel.tsx`, `frontend/src/components/MessageBubble.tsx`, possível ajuste leve de estilo para `.sr-status` sem mudança visual.
+  - [x] Ler guia `copy-button`.
+  - [x] Extrair helper único `copyToClipboard(text: string): Promise<boolean>` em `frontend/src/lib/clipboard.ts` com `navigator.clipboard.writeText` + tratamento de erro (e fallback `legacyCopy` com `execCommand` encapsulado e restauração de `activeElement` com `{ preventScroll: true }` para ambientes LAN HTTP).
+  - [x] Adotar o helper em `CodeBlock.tsx`, `UserMemoryPanel.tsx` e `MessageBubble.tsx` (eliminando unhandled rejection em `MessageBubble.tsx:672`).
+  - [x] Adicionar `role="status"` fora do `<button>` (`.nexus-ui-sr-only`) com alternância `\u00A0` para anúncio acessível de "Copiado" / falha (`common.copyFailed` nos 8 locales) sem desabilitar o botão durante o feedback.
+- **Arquivos tocados:** `frontend/src/lib/clipboard.ts` (novo), `frontend/src/lib/clipboard.test.ts` (novo), `frontend/src/components/CodeBlock.tsx`, `frontend/src/components/UserMemoryPanel.tsx`, `frontend/src/components/MessageBubble.tsx`, `frontend/src/i18n/locales/*.json` (8 locales).
 - **Critério de aceite:** Cópia funciona com feedback visual inalterado, anúncio acessível para leitor de tela e zero código duplicado.
 - **Como testar:** `npm run build`, `npm test`, `npm run check:i18n:all`.
 - **Como reverter:** `git revert <commit-T-06>`.
+- **Resultado da verificação:** `legacy-scan` em `src/lib/clipboard.ts`, `src/components/CodeBlock.tsx`, `src/components/UserMemoryPanel.tsx` e `src/components/MessageBubble.tsx`: 0 achados (`totalFindings: 0` em todos); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 217/217 PASS (195 unitários incluindo `clipboard.test.ts`, `markdownResilience.test.ts` e `scrollPolicy.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando).
 
 ### `T-07` — Auto-ajuste de Textarea do Composer com `field-sizing: content`
 - **Achados:** `MWG-02` *(depende da Decisão #1)*.

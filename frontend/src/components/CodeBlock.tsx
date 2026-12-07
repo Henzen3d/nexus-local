@@ -1,8 +1,9 @@
-import { useState, useCallback, useMemo } from 'react'
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react'
 import { Copy, Check } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useTranslation } from 'react-i18next'
+import { copyToClipboard, nextStatusAnnouncement } from '../lib/clipboard'
 
 interface CodeBlockProps {
   language?: string
@@ -15,40 +16,68 @@ export { highlightCode } from '../lib/codeHighlight'
 export function CodeBlock({ language, children }: CodeBlockProps) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
+  const [copyFailed, setCopyFailed] = useState(false)
+  const [copyStatus, setCopyStatus] = useState('')
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lastStatusRef = useRef('')
   const [activeTab, setActiveTab] = useState<'code' | 'preview'>('code')
   const [hovered, setHovered] = useState(false)
 
-  const handleCopy = useCallback(() => {
-    if (navigator?.clipboard?.writeText) {
-      navigator.clipboard.writeText(children)
-        .then(() => {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        })
-        .catch((err) => {
-          console.warn('[Clipboard] writeText failed:', err)
-          setCopied(false)
-        })
-    } else {
-      try {
-        const textarea = document.createElement('textarea')
-        textarea.value = children
-        textarea.style.position = 'fixed'
-        textarea.style.opacity = '0'
-        document.body.appendChild(textarea)
-        textarea.select()
-        const success = document.execCommand('copy')
-        document.body.removeChild(textarea)
-        if (success) {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        }
-      } catch (err) {
-        console.warn('[Clipboard] execCommand failed:', err)
-        setCopied(false)
-      }
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      if (statusTimerRef.current) clearTimeout(statusTimerRef.current)
     }
-  }, [children])
+  }, [])
+
+  const handleCopy = useCallback(() => {
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current)
+      statusTimerRef.current = null
+    }
+
+    void copyToClipboard(children)
+      .then((ok) => {
+        const msg = nextStatusAnnouncement(
+          lastStatusRef.current,
+          ok
+            ? t('common.copied', { defaultValue: 'Copiado' })
+            : t('common.copyFailed', { defaultValue: 'Não foi possível copiar' }),
+        )
+        lastStatusRef.current = msg
+        setCopyStatus(msg)
+
+        if (ok) {
+          setCopyFailed(false)
+          setCopied(true)
+          copyTimerRef.current = setTimeout(() => setCopied(false), 2000)
+          statusTimerRef.current = setTimeout(() => setCopyStatus(''), 2000)
+        } else {
+          setCopied(false)
+          setCopyFailed(true)
+          copyTimerRef.current = setTimeout(() => setCopyFailed(false), 2000)
+          statusTimerRef.current = setTimeout(() => setCopyStatus(''), 2000)
+        }
+      })
+      .catch((err) => {
+        console.warn('[Clipboard] copy failed:', err)
+        setCopied(false)
+        setCopyFailed(true)
+        const msg = nextStatusAnnouncement(
+          lastStatusRef.current,
+          t('common.copyFailed', { defaultValue: 'Não foi possível copiar' }),
+        )
+        lastStatusRef.current = msg
+        setCopyStatus(msg)
+        copyTimerRef.current = setTimeout(() => setCopyFailed(false), 2000)
+        statusTimerRef.current = setTimeout(() => setCopyStatus(''), 2000)
+      })
+  }, [children, t])
 
   const cleanLang = (language?.replace(/^language-/, '') || '').trim().toLowerCase()
   const langLabel = cleanLang || t('chat.code', { defaultValue: 'code' })
@@ -88,13 +117,26 @@ export function CodeBlock({ language, children }: CodeBlockProps) {
         </div>
         <button
           type="button"
-          className={`code-copy-btn custom-tooltip-trigger ${hovered || copied ? 'is-visible' : ''}`}
+          className={`code-copy-btn custom-tooltip-trigger ${hovered || copied || copyFailed ? 'is-visible' : ''}`}
           onClick={handleCopy}
-          aria-label={copied ? t('common.copied', { defaultValue: 'Copiado' }) : t('chat.copyCode', { defaultValue: 'Copiar código' })}
-          data-tooltip={copied ? t('common.copied', { defaultValue: 'Copiado' }) : t('chat.copyCode', { defaultValue: 'Copiar código' })}
+          aria-label={
+            copied
+              ? t('common.copied', { defaultValue: 'Copiado' })
+              : copyFailed
+                ? t('common.copyFailed', { defaultValue: 'Não foi possível copiar' })
+                : t('chat.copyCode', { defaultValue: 'Copiar código' })
+          }
+          data-tooltip={
+            copied
+              ? t('common.copied', { defaultValue: 'Copiado' })
+              : copyFailed
+                ? t('common.copyFailed', { defaultValue: 'Não foi possível copiar' })
+                : t('chat.copyCode', { defaultValue: 'Copiar código' })
+          }
         >
-          {copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.75} />}
+          {copied ? <Check size={14} strokeWidth={2} aria-hidden="true" /> : <Copy size={14} strokeWidth={1.75} aria-hidden="true" />}
         </button>
+        <span className="nexus-ui-sr-only" role="status">{copyStatus}</span>
       </div>
 
       {isMarkdown && activeTab === 'preview' ? (

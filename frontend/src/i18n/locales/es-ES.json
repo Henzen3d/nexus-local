@@ -14,6 +14,7 @@
     "admin": "Administrador",
     "copy": "Copiar",
     "copied": "¡Copiado!",
+    "copyFailed": "No se pudo copiar",
     "openMenu": "Abrir menú",
     "actions": "Acciones",
     "activate": "Activar",

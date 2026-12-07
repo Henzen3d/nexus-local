@@ -14,6 +14,7 @@
     "admin": "관리자",
     "copy": "복사",
     "copied": "복사됨!",
+    "copyFailed": "복사하지 못했습니다",
     "openMenu": "메뉴 열기",
     "actions": "작업",
     "activate": "활성화",
