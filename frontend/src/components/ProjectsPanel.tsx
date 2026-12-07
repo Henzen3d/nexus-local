@@ -31,6 +31,7 @@ import { SimpleModeSelector } from './SimpleModeSelector'
 import { PlusActionMenu } from './PlusActionMenu'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { differenceInLocalDays, parseUtc } from '../lib/dates'
+import { isImeComposing } from '../lib/ime'
 import type { Project, ProjectChat, ProjectFile, ProjectCapacity, ProjectDiagnostics } from '../types'
 
 type SortKey = 'updated' | 'name' | 'created'
@@ -358,6 +359,7 @@ function NewProjectModal({
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
+                if (e.nativeEvent.isComposing || isImeComposing(e)) return
                 e.preventDefault()
                 submit()
               }
@@ -940,7 +942,11 @@ function ProjectDetailPage({
                       onChange={(e) => setDescDraft(e.target.value)}
                       placeholder={t('projects.descPlaceholder', { defaultValue: 'Descrição do projeto (opcional)' })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') saveDescription()
+                        if (e.key === 'Enter') {
+                          if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                          e.preventDefault()
+                          saveDescription()
+                        }
                         if (e.key === 'Escape') setEditingDescription(false)
                       }}
                     />
@@ -1028,11 +1034,14 @@ function ProjectDetailPage({
                     defaultValue: 'Como posso ajudar você hoje?',
                   })}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && composer.trim()) {
-                      e.preventDefault()
-                      const msg = composer
-                      setComposer('')
-                      startProjectChat(msg)
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                      if (composer.trim()) {
+                        e.preventDefault()
+                        const msg = composer
+                        setComposer('')
+                        startProjectChat(msg)
+                      }
                     }
                   }}
                 />

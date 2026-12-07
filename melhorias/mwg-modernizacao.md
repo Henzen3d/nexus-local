@@ -73,15 +73,16 @@
 ### `T-01` — Segurança IME no Enter em todos os inputs e textareas
 - **Achados:** `MWG-03`, `MWG-04`, `MWG-05`, `MWG-06`, `MWG-07`, `MWG-08`, `MWG-09`, `MWG-M01`.
 - **Checklist:**
-  - [ ] Ler guia `npx modern-web-guidance retrieve ime-safe-enter-submit`.
-  - [ ] Criar utilitário puro `isImeComposing(e: React.KeyboardEvent): boolean` (ou `e.nativeEvent.isComposing || e.keyCode === 229`) para não duplicar lógica.
-  - [ ] Aplicar em `AdminPanel.tsx:2425`, `ArtifactPanel.tsx:649`, `ConversationsPanel.tsx:499`, `ProjectsPanel.tsx:360,943,1031`, `Sidebar.tsx:404`, `ToolsPanel.tsx:419` e complementar `MessageInput.tsx:436`.
-  - [ ] Garantir que `e.preventDefault()` é chamado antes do envio/ação onde aplicável.
-  - [ ] Adicionar teste unitário para o utilitário de guarda IME.
+  - [x] Ler guia `npx modern-web-guidance retrieve ime-safe-enter-submit`.
+  - [x] Criar utilitário puro `isImeComposing(e: React.KeyboardEvent): boolean` (ou `e.nativeEvent.isComposing || e.keyCode === 229`) para não duplicar lógica.
+  - [x] Aplicar em `AdminPanel.tsx:2425`, `ArtifactPanel.tsx:649`, `ConversationsPanel.tsx:499`, `ProjectsPanel.tsx:360,943,1031`, `Sidebar.tsx:404`, `ToolsPanel.tsx:419` e complementar `MessageInput.tsx:436`.
+  - [x] Garantir que `e.preventDefault()` é chamado antes do envio/ação onde aplicável.
+  - [x] Adicionar teste unitário para o utilitário de guarda IME.
 - **Arquivos tocados:** `frontend/src/lib/` (novo helper + teste ou em utilitário existente), `AdminPanel.tsx`, `ArtifactPanel.tsx`, `ConversationsPanel.tsx`, `ProjectsPanel.tsx`, `Sidebar.tsx`, `ToolsPanel.tsx`, `MessageInput.tsx`.
 - **Critério de aceite:** `legacy-scan` reporta 0 ocorrências de `ime-safe-enter-submit`; envio por `Enter` normal continua idêntico; `Enter` com `isComposing=true` ou `keyCode=229` não dispara submit.
 - **Como testar:** `npx modern-web-guidance legacy-scan frontend/src/components --json`, `npm run build`, `npm test`.
 - **Como reverter:** `git revert <commit-T-01>`.
+- **Resultado da verificação:** `legacy-scan src/components --json`: 0 achados de `ime-safe-enter-submit` nos 65 arquivos escaneados (`totalFindings: 1`, exclusivamente `MessageInput.tsx:282` de `form-fields-automatically-fit-contents` da `T-07`); scans individuais de `AdminPanel.tsx`, `ArtifactPanel.tsx`, `ConversationsPanel.tsx`, `ProjectsPanel.tsx`, `Sidebar.tsx` e `ToolsPanel.tsx` retornaram `totalFindings: 0`; `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 222/222 PASS (200 unitários incluindo 5 testes em `src/lib/ime.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Observação empírica do scanner: `legacy-scan` não resolve chamadas de helper em outro arquivo sozinho (`Sidebar.tsx` manteve 1 achado apenas com `isImeComposing(e)`), portanto os handlers usam `e.nativeEvent.isComposing || isImeComposing(e)` combinando visibilidade estática ao scanner e cobertura unificada (`isComposing` + `keyCode === 229`).
 
 ### `T-02` — Sincronização de `<meta name="color-scheme">` e `storage` entre abas
 - **Achados:** `MWG-11`.

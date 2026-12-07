@@ -23,6 +23,7 @@ import {
   subscribeTalk,
 } from '../lib/talkLoop'
 import { stopSpeech } from '../lib/ttsPlayer'
+import { isImeComposing } from '../lib/ime'
 
 interface Props {
   onSend: (text: string, displayText?: string, attachmentIds?: string[], attachments?: Attachment[], voiceMode?: boolean) => boolean | void
@@ -432,8 +433,9 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
 
   const handleKey = (e: React.KeyboardEvent) => {
     // Enter envia a mensagem; Shift+Enter insere quebra de linha normal.
-    // Ignora composição IME (acentos, CJK em composição).
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Ignora composição IME (acentos, CJK em composição, inclusive Safari keyCode 229).
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.nativeEvent.isComposing || isImeComposing(e)) return
       e.preventDefault()
       handleSend()
     }

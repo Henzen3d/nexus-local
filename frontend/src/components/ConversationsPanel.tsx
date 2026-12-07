@@ -6,6 +6,7 @@ import { useStore } from '../store/useStore'
 import { useHaptic } from '../hooks/useHaptic'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { differenceInLocalDays, parseUtc } from '../lib/dates'
+import { isImeComposing } from '../lib/ime'
 import type { Conversation } from '../types'
 
 export function ConversationsPanel() {
@@ -496,7 +497,11 @@ export function ConversationsPanel() {
                 value={renameTitle}
                 onChange={(e) => setRenameTitle(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') handleRename()
+                  if (e.key === 'Enter') {
+                    if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                    e.preventDefault()
+                    handleRename()
+                  }
                   if (e.key === 'Escape') setRenameId(null)
                 }}
               />

@@ -13,6 +13,7 @@ import { useChatContext } from '../context/ChatContext'
 import { ThinkingParser } from '../utils/ThinkingParser'
 import { highlightCode } from './CodeBlock'
 import { api } from '../api/client'
+import { isImeComposing } from '../lib/ime'
 
 /**
  * buildJsxSandbox — constrói um documento HTML completo que executa
@@ -647,6 +648,7 @@ export function ArtifactPanel() {
 
   const handleEditKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.nativeEvent.isComposing || isImeComposing(e)) return
       e.preventDefault()
       handleEdit()
     }

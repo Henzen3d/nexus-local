@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api/client'
+import { isImeComposing } from '../lib/ime'
 import type {
   ToolsStatusResponse,
   ToolFamilyStatus,
@@ -416,7 +417,13 @@ export function ToolsPanel() {
                 placeholder={t('tools.searchCatalog', 'Buscar APIs descobertas (nome, descrição)...')}
                 value={catalogSearch}
                 onChange={(e) => setCatalogSearch(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && loadCatalog()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                    e.preventDefault()
+                    loadCatalog()
+                  }
+                }}
                 className="catalog-search-input"
               />
             </div>

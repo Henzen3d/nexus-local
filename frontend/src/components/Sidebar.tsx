@@ -16,6 +16,7 @@ import { useHaptic } from '../hooks/useHaptic'
 import { MOBILE_BREAKPOINT, useIsMobile } from '../hooks/useIsMobile'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { getConversationDateGroup, parseUtc } from '../lib/dates'
+import { isImeComposing } from '../lib/ime'
 
 type AnchorRect = { top: number; left: number; right: number; bottom: number; width: number; height: number }
 
@@ -401,7 +402,11 @@ export function Sidebar() {
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleRename(c.id)
+                if (e.key === 'Enter') {
+                  if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                  e.preventDefault()
+                  handleRename(c.id)
+                }
                 if (e.key === 'Escape') setEditingId(null)
               }}
             />

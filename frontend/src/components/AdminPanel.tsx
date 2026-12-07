@@ -28,6 +28,7 @@ import { LogsPanel } from './LogsPanel'
 import { AutoRouterSettings } from './AutoRouterSettings'
 import { CreateFamilyUser, FamilyUserKeys } from './FamilyAccountTools'
 import { canShowRegisterUserButton } from '../lib/registerUser'
+import { isImeComposing } from '../lib/ime'
 import { playSpeech, saveTtsPrefs, useTtsPrefs } from '../lib/ttsPlayer'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { UiLevelSelector } from './ui/UiLevelSelector'
@@ -2422,7 +2423,11 @@ function AdminPanelDesktop() {
                           onChange={(e) => setTempCtx(e.target.value)}
                           onBlur={() => saveCtx(m.id)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') saveCtx(m.id)
+                            if (e.key === 'Enter') {
+                              if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                              e.preventDefault()
+                              saveCtx(m.id)
+                            }
                             if (e.key === 'Escape') setEditingModelId(null)
                           }}
                           autoFocus
