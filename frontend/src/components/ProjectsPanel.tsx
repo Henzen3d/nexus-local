@@ -960,28 +960,20 @@ function ProjectDetailPage({
                     </div>
                   </div>
                 ) : (
-                  <div
+                  <button
+                    type="button"
                     className={`claude-detail-desc ${!project.description ? 'is-empty' : ''}`}
                     onClick={() => setEditingDescription(true)}
-                    role="button"
-                    tabIndex={0}
+                    title={t('projects.editDesc', { defaultValue: 'Editar descrição' })}
+                    aria-label={t('projects.editDesc', { defaultValue: 'Editar descrição' })}
                   >
                     <span>
                       {project.description || t('projects.addDescPrompt', { defaultValue: 'Adicionar descrição do projeto...' })}
                     </span>
-                    <button
-                      type="button"
-                      className="claude-icon-btn sm desc-edit-btn"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        setEditingDescription(true)
-                      }}
-                      title={t('projects.editDesc', { defaultValue: 'Editar descrição' })}
-                      aria-label={t('projects.editDesc', { defaultValue: 'Editar descrição' })}
-                    >
+                    <span className="claude-icon-btn sm desc-edit-btn" aria-hidden="true">
                       <Pencil size={12} />
-                    </button>
-                  </div>
+                    </span>
+                  </button>
                 )}
               </div>
 
@@ -1178,22 +1170,21 @@ function ProjectDetailPage({
                   </div>
                 </div>
               ) : (
-                <div
+                <button
+                  type="button"
                   className={`claude-instructions-preview ${!hasInstructions ? 'is-placeholder' : ''}`}
                   onClick={() => setEditingInstructions(true)}
-                  role="button"
-                  tabIndex={0}
                 >
                   {hasInstructions ? (
-                    <p>{project.instructions}</p>
+                    <span className="claude-preview-text">{project.instructions}</span>
                   ) : (
-                    <p className="placeholder-text">
+                    <span className="claude-preview-text placeholder-text">
                       {t('projects.instructionsEmpty', {
                         defaultValue: 'Adicionar instruções para personalizar as respostas',
                       })}
-                    </p>
+                    </span>
                   )}
-                </div>
+                </button>
               )}
             </section>
 
@@ -1218,18 +1209,17 @@ function ProjectDetailPage({
                 </button>
               </div>
 
-              <div
+              <button
+                type="button"
                 className={`claude-memory-preview ${!hasMemory ? 'is-placeholder' : ''}`}
                 onClick={() => setMemoryModalOpen(true)}
-                role="button"
-                tabIndex={0}
               >
-                <p>
+                <span className="claude-preview-text">
                   {hasMemory
                     ? project.memory!.summary_text
                     : t('projects.memoryEmpty', { defaultValue: 'Nenhuma memória sintetizada ainda.' })}
-                </p>
-              </div>
+                </span>
+              </button>
             </section>
 
             <div className="claude-side-divider" />
@@ -1336,7 +1326,11 @@ function ProjectDetailPage({
                     placeholder={t('projects.filterFilesPlaceholder', { defaultValue: 'Filtrar arquivos por nome…' })}
                   />
                   {fileSearchQuery && (
-                    <button type="button" onClick={() => setFileSearchQuery('')}>
+                    <button
+                      type="button"
+                      onClick={() => setFileSearchQuery('')}
+                      aria-label={t('common.clear', { defaultValue: 'Limpar' })}
+                    >
                       <X size={12} />
                     </button>
                   )}
@@ -1345,7 +1339,8 @@ function ProjectDetailPage({
 
               {/* Grid em 2 colunas estilo Claude.ai */}
               {files.length === 0 ? (
-                <div
+                <button
+                  type="button"
                   className="claude-files-empty"
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={(e) => {
@@ -1353,25 +1348,20 @@ function ProjectDetailPage({
                     onUpload(e.dataTransfer.files)
                   }}
                   onClick={() => fileInputRef.current?.click()}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click()
-                  }}
                 >
                   <KnowledgeIllustration />
-                  <p>
+                  <span className="claude-files-empty-desc">
                     {t('projects.dropzone', {
                       defaultValue:
                         'Adicione PDFs, documentos ou outros textos para usar como referência neste projeto.',
                     })}
-                  </p>
+                  </span>
                   <span className="claude-supported-formats-hint">
                     {t('projects.supportedFormatsHint', {
                       defaultValue: 'Formatos lidos: PDF, DOCX, CSV, MD e TXT (até 25 MB)',
                     })}
                   </span>
-                </div>
+                </button>
               ) : filteredFiles.length === 0 ? (
                 <p className="claude-files-not-found">
                   {t('projects.noFilesFound', { defaultValue: 'Nenhum arquivo corresponde à busca.' })}
@@ -1394,18 +1384,16 @@ function ProjectDetailPage({
                           key={f.id}
                           className="claude-context-card"
                           title={t('projects.viewDocumentHint', { defaultValue: `Clique para visualizar ${f.filename}` })}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => setSelectedFile(f)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                              e.preventDefault()
-                              setSelectedFile(f)
-                            }
-                          }}
                         >
                           <div className="context-card-top">
-                            <span className="context-file-name">{f.filename}</span>
+                            <button
+                              type="button"
+                              className="context-card-open-btn"
+                              onClick={() => setSelectedFile(f)}
+                              aria-label={t('projects.viewDocumentHint', { defaultValue: `Clique para visualizar ${f.filename}` })}
+                            >
+                              <span className="context-file-name">{f.filename}</span>
+                            </button>
                             <button
                               type="button"
                               className="context-file-delete-btn"

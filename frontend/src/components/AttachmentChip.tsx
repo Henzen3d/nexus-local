@@ -70,46 +70,60 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
   const fileUrl = attachment.file_url ? (attachment.file_url.startsWith('http') ? attachment.file_url : cleanBackendUrl + attachment.file_url) : ''
   const thumbnailUrl = attachment.thumbnail_url ? (attachment.thumbnail_url.startsWith('http') ? attachment.thumbnail_url : cleanBackendUrl + attachment.thumbnail_url) : ''
 
+  const isPreviewable = readonly && (attachment.file_type === 'image' || attachment.file_type === 'document')
+
+  const chipBody = (
+    <>
+      {attachment.file_type === 'image' && (attachment.thumbnail_url || attachment.file_url) ? (
+        <img 
+          src={thumbnailUrl || fileUrl} 
+          alt={attachment.filename} 
+          className="attachment-chip-thumb" 
+          loading="lazy"
+          decoding="async"
+          onError={(e) => {
+            // Fallback to paperclip on load error
+            e.currentTarget.style.display = 'none'
+          }}
+        />
+      ) : (
+        <span className="attachment-chip-icon">{getIcon()}</span>
+      )}
+
+      <span className="attachment-chip-info">
+        <span className="attachment-chip-name" title={attachment.filename}>
+          {attachment.filename}
+        </span>
+        {readonly && (
+          <span className="attachment-chip-size">
+            {formatSize(attachment.size_bytes)}
+          </span>
+        )}
+      </span>
+    </>
+  )
+
   return (
     <>
-      <div 
-        className={`attachment-chip ${readonly ? 'readonly' : 'removable'}`}
-        onClick={() => {
-          if (readonly) {
-            if (attachment.file_type === 'image') {
-              setLightboxOpen(true)
-            } else if (attachment.file_type === 'document') {
-              setDocPreviewOpen(true)
-            }
-          }
-        }}
-      >
-        {attachment.file_type === 'image' && (attachment.thumbnail_url || attachment.file_url) ? (
-          <img 
-            src={thumbnailUrl || fileUrl} 
-            alt={attachment.filename} 
-            className="attachment-chip-thumb" 
-            loading="lazy"
-            decoding="async"
-            onError={(e) => {
-              // Fallback to paperclip on load error
-              e.currentTarget.style.display = 'none'
+      <div className={`attachment-chip ${readonly ? 'readonly' : 'removable'}`}>
+        {isPreviewable ? (
+          <button
+            type="button"
+            className="attachment-chip-trigger"
+            onClick={() => {
+              if (attachment.file_type === 'image') {
+                setLightboxOpen(true)
+              } else if (attachment.file_type === 'document') {
+                setDocPreviewOpen(true)
+              }
             }}
-          />
+            aria-label={attachment.filename}
+          >
+            {chipBody}
+          </button>
         ) : (
-          <span className="attachment-chip-icon">{getIcon()}</span>
+          chipBody
         )}
-
-        <div className="attachment-chip-info">
-          <span className="attachment-chip-name" title={attachment.filename}>
-            {attachment.filename}
-          </span>
-          {readonly && (
-            <span className="attachment-chip-size">
-              {formatSize(attachment.size_bytes)}
-            </span>
-          )}
-        </div>
 
         {readonly ? (
           <div className="attachment-chip-actions">
@@ -134,6 +148,7 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
               className="attachment-chip-action-btn custom-tooltip-trigger tooltip-up"
               onClick={handleDownload}
               data-tooltip={t('artifacts.download')}
+              aria-label={t('library.download', { defaultValue: 'Baixar' })}
             >
               <Download size={12} />
             </button>
@@ -164,6 +179,7 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
                 onRemove?.()
               }}
               data-tooltip={t('common.remove')}
+              aria-label={t('common.remove')}
             >
               <X size={12} />
             </button>
@@ -178,10 +194,22 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
             <div className="lightbox-header">
               <span className="lightbox-title">{attachment.filename}</span>
               <div className="flex gap-2">
-                <button className="icon-btn custom-tooltip-trigger" onClick={handleDownload} data-tooltip={t('artifacts.downloadOriginal')}>
+                <button
+                  type="button"
+                  className="icon-btn custom-tooltip-trigger"
+                  onClick={handleDownload}
+                  data-tooltip={t('artifacts.downloadOriginal')}
+                  aria-label={t('library.download', { defaultValue: 'Baixar' })}
+                >
                   <Download size={16} />
                 </button>
-                <button className="icon-btn custom-tooltip-trigger" onClick={() => setLightboxOpen(false)} data-tooltip={t('common.close')}>
+                <button
+                  type="button"
+                  className="icon-btn custom-tooltip-trigger"
+                  onClick={() => setLightboxOpen(false)}
+                  data-tooltip={t('common.close')}
+                  aria-label={t('common.close')}
+                >
                   <X size={16} />
                 </button>
               </div>
@@ -203,10 +231,22 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
                 {attachment.filename}
               </h3>
               <div className="flex gap-2">
-                <button className="icon-btn custom-tooltip-trigger" onClick={handleDownload} data-tooltip={t('artifacts.download')}>
+                <button
+                  type="button"
+                  className="icon-btn custom-tooltip-trigger"
+                  onClick={handleDownload}
+                  data-tooltip={t('artifacts.download')}
+                  aria-label={t('library.download', { defaultValue: 'Baixar' })}
+                >
                   <Download size={14} />
                 </button>
-                <button className="icon-btn custom-tooltip-trigger" onClick={() => setDocPreviewOpen(false)} data-tooltip={t('common.close')}>
+                <button
+                  type="button"
+                  className="icon-btn custom-tooltip-trigger"
+                  onClick={() => setDocPreviewOpen(false)}
+                  data-tooltip={t('common.close')}
+                  aria-label={t('common.close')}
+                >
                   <X size={14} />
                 </button>
               </div>

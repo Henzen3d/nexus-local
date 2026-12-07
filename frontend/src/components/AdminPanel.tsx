@@ -401,11 +401,11 @@ function AdminPanelMobile() {
   function Header({ title }: { title: string }) {
     return (
       <header className="settings-mobile-header">
-        <button className="settings-mobile-header-btn" onClick={popScreen} title={t("common.back")} aria-label={t("settings.backToPrevious")}>
+        <button type="button" className="settings-mobile-header-btn" onClick={popScreen} title={t("common.back")} aria-label={t("settings.backToPrevious")}>
           <ChevronLeft size={20} />
         </button>
         <span className="settings-mobile-header-title">{title}</span>
-        <button className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("common.info")}>
+        <button type="button" className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("common.info")} aria-label={t("common.info")}>
           <Info size={18} />
         </button>
       </header>
@@ -450,23 +450,24 @@ function AdminPanelMobile() {
       {currentScreen === 'list' && (
         <div className="settings-mobile-container-view">
           <header className="settings-mobile-header">
-            <button className="settings-mobile-header-btn" onClick={() => closeSettings()} title={t("settings.closeSettings")} aria-label={t("settings.closeModal")}>
+            <button type="button" className="settings-mobile-header-btn" onClick={() => closeSettings()} title={t("settings.closeSettings")} aria-label={t("settings.closeModal")}>
               <ChevronLeft size={20} />
             </button>
             <span className="settings-mobile-header-title">{t("settings.title")}</span>
-            <button className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("settings.information")}>
+            <button type="button" className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("settings.information")} aria-label={t("settings.information")}>
               <Info size={18} />
             </button>
           </header>
 
           <div className="settings-mobile-content">
             {/* User Profile Summary Card */}
-            <div 
-              className="settings-card-section" 
+            <button 
+              type="button"
+              className="settings-card-section settings-card-btn" 
               style={{ padding: '16px', display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '14px', cursor: 'pointer' }}
               onClick={() => pushScreen('perfil')}
             >
-              <div style={{
+              <span style={{
                 width: '46px',
                 height: '46px',
                 borderRadius: '50%',
@@ -480,48 +481,48 @@ function AdminPanelMobile() {
                 flexShrink: 0
               }}>
                 {displayName.charAt(0).toUpperCase()}
-              </div>
-              <div style={{ flex: 1 }}>
-                <h4 style={{ fontWeight: 600, fontSize: '15px', color: 'var(--ink)' }}>{displayName}</h4>
-                <p style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>{t("settings.viewUpdateProfile")}</p>
-              </div>
+              </span>
+              <span style={{ flex: 1, textAlign: 'left' }}>
+                <span style={{ display: 'block', fontWeight: 600, fontSize: '15px', color: 'var(--ink)' }}>{displayName}</span>
+                <span style={{ display: 'block', fontSize: '12px', color: 'var(--muted)', marginTop: '2px' }}>{t("settings.viewUpdateProfile")}</span>
+              </span>
               <ChevronRight size={16} style={{ color: 'var(--muted)' }} />
-            </div>
+            </button>
 
             {/* General Preferences Section */}
             <div className="settings-card-section">
               <div className="settings-card-section-title">{t("settings.appearancePrefs")}</div>
 
-              <div className="settings-list-item" onClick={() => { setActiveBottomSheet('uiLevel'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { setActiveBottomSheet('uiLevel'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Sliders size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.uiLevelTitle")}</span>
                     <span className="settings-list-item-subtitle">
                       {uiLevel === 'simple' ? t('settings.uiLevelSimpleTitle') : uiLevel === 'intermediate' ? t('settings.uiLevelIntermediateTitle') : t('settings.uiLevelAdvancedTitle')}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
               
-              <div className="settings-list-item" onClick={() => { setActiveBottomSheet('theme'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { setActiveBottomSheet('theme'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Palette size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.colorMode")}</span>
                     <span className="settings-list-item-subtitle">
                       {theme === 'system' ? t('settings.themeSystem') : theme === 'light' ? t('settings.themeLight') : t('settings.themeDark')}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => { setActiveBottomSheet('font'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { setActiveBottomSheet('font'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Type size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.fontStyle")}</span>
                     <span className="settings-list-item-subtitle">
                       {chatFont === 'sans'
@@ -530,30 +531,37 @@ function AdminPanelMobile() {
                           ? t('settings.fontSerifShort')
                           : t('settings.fontMono')}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => { setActiveBottomSheet('language'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { setActiveBottomSheet('language'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Languages size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t('settings.language')}</span>
                     <span className="settings-list-item-subtitle">
                       {SUPPORTED_LOCALES.find(l => l.code === locale)?.nativeName || locale}
                     </span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
               <div className="toggle-row">
                 <div className="toggle-row-info">
                   <span className="toggle-row-title">{t("settings.haptic")}</span>
                   <span className="toggle-row-desc">{t("settings.hapticDesc")}</span>
                 </div>
-                <button className={`toggle-btn ${hapticFeedback ? 'on' : 'off'}`} onClick={() => handleToggleHaptic(!hapticFeedback)}>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hapticFeedback}
+                  aria-label={t("settings.haptic")}
+                  className={`toggle-btn ${hapticFeedback ? 'on' : 'off'}`}
+                  onClick={() => handleToggleHaptic(!hapticFeedback)}
+                >
                   {hapticFeedback ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -563,177 +571,178 @@ function AdminPanelMobile() {
             <div className="settings-card-section">
               <div className="settings-card-section-title">{t("settings.modelsAgents")}</div>
 
-              <div className="settings-list-item" onClick={() => pushScreen('capacidades')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('capacidades')}>
+                <span className="settings-list-item-left">
                   <Sliders size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.capabilities")}</span>
                     <span className="settings-list-item-subtitle">{t("settings.capabilitiesSub")}</span>
-                  </div>
-                </div>
-                <div className="settings-list-item-right">
+                  </span>
+                </span>
+                <span className="settings-list-item-right">
                   {activeModelsCount > 0 && <span className="settings-list-item-counter">{t('settings.activatedCount', { count: activeModelsCount })}</span>}
                   <ChevronRight size={16} />
-                </div>
-              </div>
+                </span>
+              </button>
 
-              <div className="settings-list-item" onClick={() => { pushScreen('router'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { pushScreen('router'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Compass size={16} style={{ color: 'var(--primary)' }} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("autoRouter.title", { defaultValue: "Roteador Inteligente" })}</span>
                     <span className="settings-list-item-subtitle">{t("autoRouter.subtitle", { defaultValue: "Políticas de roteamento automático" })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => { pushScreen('rankings'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { pushScreen('rankings'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Award size={16} style={{ color: 'var(--primary)' }} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.modelRankings")}</span>
                     <span className="settings-list-item-subtitle">{t("settings.rankingsSub")}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('conectores')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('conectores')}>
+                <span className="settings-list-item-left">
                   <Sparkles size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.connectors")}</span>
                     <span className="settings-list-item-subtitle">{t("settings.connectorsSub")}</span>
-                  </div>
-                </div>
-                <div className="settings-list-item-right">
+                  </span>
+                </span>
+                <span className="settings-list-item-right">
                   {toolsCount > 0 && <span className="settings-list-item-counter">{t('settings.activeToolsCount', { count: toolsCount })}</span>}
                   <ChevronRight size={16} />
-                </div>
-              </div>
+                </span>
+              </button>
 
               {user?.role === 'admin' && (
-                <div className="settings-list-item" onClick={() => pushScreen('usuarios')}>
-                  <div className="settings-list-item-left">
+                <button type="button" className="settings-list-item" onClick={() => pushScreen('usuarios')}>
+                  <span className="settings-list-item-left">
                     <Users size={16} className="settings-list-item-icon" />
-                    <div>
+                    <span>
                       <span className="settings-list-item-label">{t("settings.manageUsers")}</span>
                       <span className="settings-list-item-subtitle">{t("settings.manageUsersSub")}</span>
-                    </div>
-                  </div>
+                    </span>
+                  </span>
                   <ChevronRight size={16} />
-                </div>
+                </button>
               )}
 
-              <div className="settings-list-item" onClick={() => { pushScreen('memory'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { pushScreen('memory'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Brain size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.memory")}</span>
                     <span className="settings-list-item-subtitle">Contexto pessoal e fatos aprendidos</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => { pushScreen('proactive'); triggerHaptic() }}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => { pushScreen('proactive'); triggerHaptic() }}>
+                <span className="settings-list-item-left">
                   <Radar size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("proactive.settingsTitle")}</span>
                     <span className="settings-list-item-subtitle">{t("proactive.settingsMenuSub")}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
             </div>
 
             {/* System Info & Permissions */}
             <div className="settings-card-section">
               <div className="settings-card-section-title">{t("settings.systemSecurity")}</div>
 
-              <div className="settings-list-item" onClick={() => pushScreen('permissoes')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('permissoes')}>
+                <span className="settings-list-item-left">
                   <Smartphone size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">
                       {t('settings.permissions', { defaultValue: 'Permissões' })}
                       <span className="settings-coming-soon-badge">{t('settings.comingSoon', { defaultValue: 'Em breve' })}</span>
                     </span>
                     <span className="settings-list-item-subtitle">{t('settings.permissionsSub', { defaultValue: 'Microfone, câmera e notificações' })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('privacy')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('privacy')}>
+                <span className="settings-list-item-left">
                   <Shield size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">
                       {t('settings.privacyData', { defaultValue: 'Privacidade & Dados' })}
                       <span className="settings-coming-soon-badge">{t('settings.comingSoon', { defaultValue: 'Em breve' })}</span>
                     </span>
                     <span className="settings-list-item-subtitle">{t('settings.privacyDataSub', { defaultValue: 'Persistência e telemetria' })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('shared_links')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('shared_links')}>
+                <span className="settings-list-item-left">
                   <Link2 size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">
                       {t('settings.sharedLinks', { defaultValue: 'Links Compartilhados' })}
                       <span className="settings-coming-soon-badge">{t('settings.comingSoon', { defaultValue: 'Em breve' })}</span>
                     </span>
                     <span className="settings-list-item-subtitle">{t('settings.sharedLinksSub', { defaultValue: 'Conversas públicas' })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('cobranca')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('cobranca')}>
+                <span className="settings-list-item-left">
                   <CreditCard size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">
                       {t('settings.billing', { defaultValue: 'Cobrança' })}
                       <span className="settings-coming-soon-badge">{t('settings.comingSoon', { defaultValue: 'Em breve' })}</span>
                     </span>
                     <span className="settings-list-item-subtitle">{t('settings.billingSub', { defaultValue: 'Community Edition' })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('voice')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('voice')}>
+                <span className="settings-list-item-left">
                   <Volume2 size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">
                       {t('settings.voiceSettings', { defaultValue: 'Leitura de Voz' })}
                     </span>
                     <span className="settings-list-item-subtitle">{t('settings.voiceSettingsSub', { defaultValue: 'Vozes TTS do chat' })}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
             </div>
 
             {/* Logout Card */}
             <div className="settings-card-section">
-              <div 
+              <button 
+                type="button"
                 className="settings-list-item settings-list-item-danger" 
                 onClick={() => { triggerHaptic(25); logout() }}
               >
-                <div className="settings-list-item-left">
+                <span className="settings-list-item-left">
                   <LogOut size={16} className="settings-list-item-icon" />
                   <span className="settings-list-item-label">Sair da Conta</span>
-                </div>
-              </div>
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -770,7 +779,7 @@ function AdminPanelMobile() {
                   type="text" 
                   value={tempFullName} 
                   onChange={(e) => setTempFullName(e.target.value)}
-                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px', outline: 'none' }}
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px' }}
                 />
               </div>
 
@@ -780,7 +789,7 @@ function AdminPanelMobile() {
                   type="text" 
                   value={tempDisplayName} 
                   onChange={(e) => setTempDisplayName(e.target.value)}
-                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px', outline: 'none' }}
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px' }}
                 />
               </div>
 
@@ -789,7 +798,7 @@ function AdminPanelMobile() {
                 <select 
                   value={tempOccupation} 
                   onChange={(e) => setTempOccupation(e.target.value)}
-                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px', outline: 'none' }}
+                  style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px' }}
                 >
                   <option value="">{t("common.select")}</option>
                   <option value="Desenvolvedor">{t("settings.occupationDev")}</option>
@@ -806,7 +815,7 @@ function AdminPanelMobile() {
                   value={tempInstructions} 
                   onChange={(e) => setTempInstructions(e.target.value)}
                   placeholder={t("settings.instructionsPlaceholder")}
-                  style={{ width: '100%', height: '100px', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px', outline: 'none', resize: 'none' }}
+                  style={{ width: '100%', height: '100px', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px', resize: 'none' }}
                 />
               </div>
             </div>
@@ -815,6 +824,7 @@ function AdminPanelMobile() {
               <h4 style={{ fontWeight: 600, fontSize: '14px', color: 'var(--ink)', marginBottom: '4px' }}>{t("settings.accountActions")}</h4>
               <p style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '12px' }}>{t("settings.accountActionsDesc")}</p>
               <button 
+                type="button"
                 style={{ width: '100%', padding: '10px', background: 'rgba(198,69,69,0.08)', border: '1px solid var(--error)', borderRadius: 'var(--radius-md)', color: 'var(--error)', fontSize: '13px', fontWeight: 500 }}
                 onClick={() => {
                   if (window.confirm(t('settings.deleteAccountConfirm'))) {
@@ -829,6 +839,7 @@ function AdminPanelMobile() {
 
           <div className="settings-mobile-sticky-footer">
             <button 
+              type="button"
               className="settings-mobile-primary-btn" 
               onClick={handleUpdateProfile}
               disabled={profileSaved}
@@ -849,16 +860,16 @@ function AdminPanelMobile() {
             </p>
 
             <div className="settings-card-section">
-              <div className="settings-list-item" onClick={() => pushScreen('cache_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('cache_settings')}>
+                <span className="settings-list-item-left">
                   <Database size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">{t("settings.smartCache")}</span>
                     <span className="settings-list-item-subtitle">{t("settings.cacheSettingsSub")}</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
             </div>
 
             <div className="settings-card-section-title" style={{ marginTop: '12px' }}>🎁 Provedores Gratuitos/Testes</div>
@@ -890,6 +901,10 @@ function AdminPanelMobile() {
                       </span>
                     </div>
                     <button 
+                      type="button"
+                      role="switch"
+                      aria-checked={prov.enabled}
+                      aria-label={prov.name}
                       className={`toggle-btn ${prov.enabled ? 'on' : 'off'}`}
                       onClick={() => toggleProvider(prov.id, !prov.enabled)}
                       title={prov.enabled ? t('common.active') : t('common.inactive')}
@@ -902,6 +917,7 @@ function AdminPanelMobile() {
                     <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       {prov.has_key ? (
                         <button 
+                          type="button"
                           className="sync-btn" 
                           style={{ width: '100%', justifyContent: 'center' }} 
                           disabled={syncing[prov.id]}
@@ -934,6 +950,7 @@ function AdminPanelMobile() {
                             style={{ flex: 1, padding: '8px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-sm)', color: 'var(--ink)', fontSize: '13px' }}
                           />
                           <button 
+                            type="button"
                             className={`save-btn ${saved[prov.id] ? 'saved' : ''}`}
                             onClick={() => saveKey(prov.id)}
                             disabled={!keys[prov.id]?.trim()}
@@ -979,6 +996,9 @@ function AdminPanelMobile() {
                                 )}
                               </span>
                               <button 
+                                type="button"
+                                aria-pressed={model.enabled}
+                                aria-label={`${model.enabled ? t('common.deactivate') : t('common.activate')} ${model.display_name}`}
                                 onClick={() => toggleModel(model.id, !model.enabled)} 
                                 title={model.enabled ? 'Desativar' : 'Ativar'}
                                 style={{
@@ -994,6 +1014,7 @@ function AdminPanelMobile() {
                         </div>
                         {prov.models.length > 6 && (
                           <button
+                            type="button"
                             onClick={() => setShowAllModels(prev => ({ ...prev, [prov.id]: !prev[prov.id] }))}
                             style={{
                               width: '100%',
@@ -1046,6 +1067,10 @@ function AdminPanelMobile() {
                       <span className="tier-badge paid" style={{ marginTop: '6px', display: 'inline-block' }}>{t("settings.paidOnly")}</span>
                     </div>
                     <button 
+                      type="button"
+                      role="switch"
+                      aria-checked={prov.enabled}
+                      aria-label={prov.name}
                       className={`toggle-btn ${prov.enabled ? 'on' : 'off'}`}
                       onClick={() => toggleProvider(prov.id, !prov.enabled)}
                     >
@@ -1057,6 +1082,7 @@ function AdminPanelMobile() {
                     <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       {prov.has_key ? (
                         <button 
+                          type="button"
                           className="sync-btn" 
                           style={{ width: '100%', justifyContent: 'center' }} 
                           disabled={syncing[prov.id]}
@@ -1089,6 +1115,7 @@ function AdminPanelMobile() {
                             style={{ flex: 1, padding: '8px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-sm)', color: 'var(--ink)', fontSize: '13px' }}
                           />
                           <button 
+                            type="button"
                             className={`save-btn ${saved[prov.id] ? 'saved' : ''}`}
                             onClick={() => saveKey(prov.id)}
                             disabled={!keys[prov.id]?.trim()}
@@ -1124,6 +1151,9 @@ function AdminPanelMobile() {
                             >
                               <span style={{ color: model.enabled ? 'var(--ink)' : 'var(--muted)' }}>{model.display_name}</span>
                               <button 
+                                type="button"
+                                aria-pressed={model.enabled}
+                                aria-label={`${model.enabled ? t('common.deactivate') : t('common.activate')} ${model.display_name}`}
                                 onClick={() => toggleModel(model.id, !model.enabled)} 
                                 style={{ display: 'flex', alignItems: 'center', color: model.enabled ? 'var(--primary)' : 'var(--muted)' }}
                               >
@@ -1134,6 +1164,7 @@ function AdminPanelMobile() {
                         </div>
                         {prov.models.length > 6 && (
                           <button
+                            type="button"
                             onClick={() => setShowAllModels(prev => ({ ...prev, [prov.id]: !prev[prov.id] }))}
                             style={{
                               width: '100%',
@@ -1183,82 +1214,82 @@ function AdminPanelMobile() {
             </p>
 
             <div className="settings-card-section">
-              <div className="settings-list-item" onClick={() => pushScreen('enhancer_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('enhancer_settings')}>
+                <span className="settings-list-item-left">
                   <Sparkles size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Melhorador de Prompt</span>
                     <span className="settings-list-item-subtitle">Otimização automática de prompts do usuário</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('fusion_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('fusion_settings')}>
+                <span className="settings-list-item-left">
                   <Sliders size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Modo Fusion</span>
                     <span className="settings-list-item-subtitle">Execução paralela com modelo consolidador Juiz</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('vision_relay_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('vision_relay_settings')}>
+                <span className="settings-list-item-left">
                   <Monitor size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Vision Relay</span>
                     <span className="settings-list-item-subtitle">Roteador para leitura de imagens sem visão nativa</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('image_gen_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('image_gen_settings')}>
+                <span className="settings-list-item-left">
                   <ImageIcon size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Geração de Imagens</span>
                     <span className="settings-list-item-subtitle">Flux 1 Schnell via Cloudflare Workers AI</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('web_search_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('web_search_settings')}>
+                <span className="settings-list-item-left">
                   <Info size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Busca Web</span>
                     <span className="settings-list-item-subtitle">Conexão à internet via DuckDuckGo ou Brave Search</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('free_registry_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('free_registry_settings')}>
+                <span className="settings-list-item-left">
                   <Database size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Free Registry</span>
                     <span className="settings-list-item-subtitle">Sincronização da base e thresholds de failover</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
 
-              <div className="settings-list-item" onClick={() => pushScreen('ranking_weights_settings')}>
-                <div className="settings-list-item-left">
+              <button type="button" className="settings-list-item" onClick={() => pushScreen('ranking_weights_settings')}>
+                <span className="settings-list-item-left">
                   <Sliders size={16} className="settings-list-item-icon" />
-                  <div>
+                  <span>
                     <span className="settings-list-item-label">Calibração de Score</span>
                     <span className="settings-list-item-subtitle">Ajustar pesos de qualidade, popularidade e uso</span>
-                  </div>
-                </div>
+                  </span>
+                </span>
                 <ChevronRight size={16} />
-              </div>
+              </button>
             </div>
           </div>
         </div>
@@ -1395,9 +1426,11 @@ function AdminPanelMobile() {
                     )}
                     {u.id !== user?.id && (
                       <button 
+                        type="button"
                         className="user-delete-btn" 
                         style={{ alignSelf: 'flex-end', border: '1px solid var(--hairline)', padding: '6px 12px', background: 'rgba(198,69,69,0.05)', fontSize: '12px', width: 'auto', display: 'inline-flex', gap: '6px', marginTop: '6px' }}
                         onClick={() => handleDeleteUser(u.id, u.username)}
+                        aria-label={t('settings.deleteUserTitle')}
                       >
                         <Trash2 size={13} />
                         Excluir Usuário
@@ -1447,7 +1480,7 @@ function AdminPanelMobile() {
               <p style={{ fontSize: '12.5px', color: 'var(--body)', lineHeight: '1.5' }}>
                 Obtenha suporte a multiplas instâncias, sincronização em nuvem segura, logs avançados e maior performance de cache distribuído.
               </p>
-              <button className="settings-mobile-primary-btn" onClick={() => alert(t('settings.proInterest'))}>
+              <button type="button" className="settings-mobile-primary-btn" onClick={() => alert(t('settings.proInterest'))}>
                 Upgrade para Pro
               </button>
             </div>
@@ -1470,7 +1503,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Microfone</span>
                   <span className="toggle-row-desc">Permitir entrada de voz para transcrição de mensagens e prompts falados.</span>
                 </div>
-                <button className={`toggle-btn ${micPerm ? 'on' : 'off'}`} onClick={() => setMicPerm(!micPerm)}>
+                <button type="button" role="switch" aria-checked={micPerm} aria-label="Microfone" className={`toggle-btn ${micPerm ? 'on' : 'off'}`} onClick={() => setMicPerm(!micPerm)}>
                   {micPerm ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1479,7 +1512,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Câmera</span>
                   <span className="toggle-row-desc">Permitir tirar fotos diretamente do chat para análise com modelos visuais.</span>
                 </div>
-                <button className={`toggle-btn ${camPerm ? 'on' : 'off'}`} onClick={() => setCamPerm(!camPerm)}>
+                <button type="button" role="switch" aria-checked={camPerm} aria-label="Câmera" className={`toggle-btn ${camPerm ? 'on' : 'off'}`} onClick={() => setCamPerm(!camPerm)}>
                   {camPerm ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1488,7 +1521,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Notificações Push</span>
                   <span className="toggle-row-desc">Avisar quando execuções de agentes em segundo plano ou consolidações forem concluídas.</span>
                 </div>
-                <button className={`toggle-btn ${notifPerm ? 'on' : 'off'}`} onClick={() => setNotifPerm(!notifPerm)}>
+                <button type="button" role="switch" aria-checked={notifPerm} aria-label="Notificações Push" className={`toggle-btn ${notifPerm ? 'on' : 'off'}`} onClick={() => setNotifPerm(!notifPerm)}>
                   {notifPerm ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1497,7 +1530,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Serviços de Localização</span>
                   <span className="toggle-row-desc">Usar geolocalização sutil para refinar buscas web com contexto de relevância regional.</span>
                 </div>
-                <button className={`toggle-btn ${locPerm ? 'on' : 'off'}`} onClick={() => setLocPerm(!locPerm)}>
+                <button type="button" role="switch" aria-checked={locPerm} aria-label="Serviços de Localização" className={`toggle-btn ${locPerm ? 'on' : 'off'}`} onClick={() => setLocPerm(!locPerm)}>
                   {locPerm ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1517,7 +1550,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Telemetria Anônima</span>
                   <span className="toggle-row-desc">Compartilhar relatórios de erros totalmente limpos de dados sensíveis para ajudar a melhorar o app.</span>
                 </div>
-                <button className={`toggle-btn ${telemetry ? 'on' : 'off'}`} onClick={() => setTelemetry(!telemetry)}>
+                <button type="button" role="switch" aria-checked={telemetry} aria-label="Telemetria Anônima" className={`toggle-btn ${telemetry ? 'on' : 'off'}`} onClick={() => setTelemetry(!telemetry)}>
                   {telemetry ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1526,7 +1559,7 @@ function AdminPanelMobile() {
                   <span className="toggle-row-title">Persistir Histórico Local</span>
                   <span className="toggle-row-desc">Guardar conversas e artefatos apenas na base de dados SQLite local deste servidor.</span>
                 </div>
-                <button className={`toggle-btn ${localHistory ? 'on' : 'off'}`} onClick={() => setLocalHistory(!localHistory)}>
+                <button type="button" role="switch" aria-checked={localHistory} aria-label="Persistir Histórico Local" className={`toggle-btn ${localHistory ? 'on' : 'off'}`} onClick={() => setLocalHistory(!localHistory)}>
                   {localHistory ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
                 </button>
               </div>
@@ -1538,6 +1571,7 @@ function AdminPanelMobile() {
                 Suas chaves de API de provedores de IA são encriptadas antes de serem salvas no banco de dados e nunca são compartilhadas com terceiros.
               </p>
               <button 
+                type="button"
                 style={{ padding: '10px 14px', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', cursor: 'pointer', color: 'var(--error)', background: 'rgba(198,69,69,0.05)', marginTop: '8px' }}
                 onClick={() => {
                   if (window.confirm(t('settings.clearCacheConfirm'))) {
@@ -1584,8 +1618,10 @@ function AdminPanelMobile() {
                 { id: 'francisca', name: 'Francisca' },
                 { id: 'thalita', name: 'Thalita' },
               ].map((v) => (
-                <div
+                <button
                   key={v.id}
+                  type="button"
+                  aria-pressed={tts.voice === v.id}
                   className="settings-list-item"
                   onClick={() => { saveTtsPrefs({ voice: v.id }).catch(() => {}); triggerHaptic(10) }}
                   style={{ background: tts.voice === v.id ? 'rgba(204,120,92,0.05)' : undefined }}
@@ -1594,19 +1630,25 @@ function AdminPanelMobile() {
                     {v.name}
                   </span>
                   {tts.voice === v.id && <Check size={16} style={{ color: 'var(--primary)' }} />}
-                </div>
+                </button>
               ))}
             </div>
             <div className="settings-card-section" style={{ marginTop: '12px' }}>
-              <div className="settings-list-item" onClick={() => { saveTtsPrefs({ auto: !tts.auto }).catch(() => {}); triggerHaptic(10) }}>
-                <div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={tts.auto}
+                className="settings-list-item"
+                onClick={() => { saveTtsPrefs({ auto: !tts.auto }).catch(() => {}); triggerHaptic(10) }}
+              >
+                <span>
                   <span className="settings-list-item-label">{t('settings.voiceAuto')}</span>
                   <span className="settings-list-item-subtitle">{t('settings.voiceAutoSub')}</span>
-                </div>
+                </span>
                 <span style={{ color: tts.auto ? 'var(--primary)' : 'var(--muted)', fontSize: '13px', fontWeight: 600 }}>
                   {tts.auto ? 'Ligada' : 'Desligada'}
                 </span>
-              </div>
+              </button>
             </div>
             <button
               type="button"
@@ -1652,8 +1694,11 @@ function AdminPanelMobile() {
             <div className="bottom-sheet-header">
               <span className="bottom-sheet-title">{t("settings.colorMode")}</span>
               <button 
+                type="button"
+                className="bottom-sheet-close-btn"
                 style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
                 onClick={() => setActiveBottomSheet(null)}
+                aria-label={t('common.close')}
               >
                 <X size={16} />
               </button>
@@ -1664,8 +1709,9 @@ function AdminPanelMobile() {
                 { id: 'light' as const, label: t('settings.themeLight'), icon: <Sun size={16} /> },
                 { id: 'dark' as const, label: t('settings.themeDark'), icon: <Moon size={16} /> }
               ].map((opt) => (
-                <div 
+                <button 
                   key={opt.id}
+                  type="button"
                   className={`bottom-sheet-option ${theme === opt.id ? 'active' : ''}`}
                   onClick={() => {
                     setTheme(opt.id)
@@ -1673,12 +1719,12 @@ function AdminPanelMobile() {
                     setActiveBottomSheet(null)
                   }}
                 >
-                  <div className="bottom-sheet-option-left">
+                  <span className="bottom-sheet-option-left">
                     {opt.icon}
                     <span>{opt.label}</span>
-                  </div>
+                  </span>
                   {theme === opt.id && <Check size={16} />}
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -1692,16 +1738,20 @@ function AdminPanelMobile() {
             <div className="bottom-sheet-header">
               <span className="bottom-sheet-title">{t('settings.languageTitle')}</span>
               <button
+                type="button"
+                className="bottom-sheet-close-btn"
                 style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
                 onClick={() => setActiveBottomSheet(null)}
+                aria-label={t('common.close')}
               >
                 <X size={16} />
               </button>
             </div>
             <div className="bottom-sheet-options">
               {SUPPORTED_LOCALES.map((opt) => (
-                <div
+                <button
                   key={opt.code}
+                  type="button"
                   className={`bottom-sheet-option ${locale === opt.code ? 'active' : ''}`}
                   onClick={() => {
                     handleLocaleChange(opt.code)
@@ -1709,12 +1759,12 @@ function AdminPanelMobile() {
                     setActiveBottomSheet(null)
                   }}
                 >
-                  <div className="bottom-sheet-option-left">
+                  <span className="bottom-sheet-option-left">
                     <Languages size={16} />
                     <span>{opt.nativeName}</span>
-                  </div>
+                  </span>
                   {locale === opt.code && <Check size={16} />}
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -1728,8 +1778,11 @@ function AdminPanelMobile() {
             <div className="bottom-sheet-header">
               <span className="bottom-sheet-title">{t("settings.fontStyleChat")}</span>
               <button 
+                type="button"
+                className="bottom-sheet-close-btn"
                 style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
                 onClick={() => setActiveBottomSheet(null)}
+                aria-label={t('common.close')}
               >
                 <X size={16} />
               </button>
@@ -1740,8 +1793,9 @@ function AdminPanelMobile() {
                 { id: 'serif' as const, label: t('settings.fontSerif') },
                 { id: 'mono' as const, label: t('settings.fontMono') },
               ].map((opt) => (
-                <div 
+                <button 
                   key={opt.id}
+                  type="button"
                   className={`bottom-sheet-option ${chatFont === opt.id ? 'active' : ''}`}
                   onClick={() => {
                     setChatFont(opt.id)
@@ -1749,14 +1803,14 @@ function AdminPanelMobile() {
                     setActiveBottomSheet(null)
                   }}
                 >
-                  <div className="bottom-sheet-option-left">
+                  <span className="bottom-sheet-option-left">
                     <Type size={16} />
                     <span style={{ fontFamily: opt.id === 'sans' ? 'var(--font-body)' : opt.id === 'serif' ? 'var(--font-serif)' : 'var(--font-mono)' }}>
                       {opt.label}
                     </span>
-                  </div>
+                  </span>
                   {chatFont === opt.id && <Check size={16} />}
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -1770,8 +1824,11 @@ function AdminPanelMobile() {
             <div className="bottom-sheet-header">
               <span className="bottom-sheet-title">{t('settings.uiLevelTitle')}</span>
               <button 
+                type="button"
+                className="bottom-sheet-close-btn"
                 style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
                 onClick={() => setActiveBottomSheet(null)}
+                aria-label={t('common.close')}
               >
                 <X size={16} />
               </button>
@@ -1782,8 +1839,9 @@ function AdminPanelMobile() {
                 { id: 'intermediate' as const, label: t('settings.uiLevelIntermediateTitle'), desc: t('settings.uiLevelIntermediateDesc') },
                 { id: 'advanced' as const, label: t('settings.uiLevelAdvancedTitle'), desc: t('settings.uiLevelAdvancedDesc') },
               ].map((opt) => (
-                <div 
+                <button 
                   key={opt.id}
+                  type="button"
                   className={`bottom-sheet-option ${uiLevel === opt.id ? 'active' : ''}`}
                   onClick={() => {
                     setUiLevel(opt.id)
@@ -1793,12 +1851,12 @@ function AdminPanelMobile() {
                   }}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                     <span style={{ fontWeight: 600 }}>{opt.label}</span>
                     {uiLevel === opt.id && <Check size={16} />}
-                  </div>
+                  </span>
                   <span style={{ fontSize: '12px', color: 'var(--muted)' }}>{opt.desc}</span>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -2122,28 +2180,31 @@ function AdminPanelDesktop() {
       <div key={prov.id} className="provider-card">
         <div 
           className="provider-header"
-          onClick={() => setExpandedProviders((prev) => ({ ...prev, [prov.id]: !isExpanded }))}
-          style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
         >
           <div className="provider-meta">
             <div className="provider-title-row" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-              <div className="provider-name-with-link">
-                <h2>{prov.name}</h2>
-                {apiKeyUrl && (
-                  <a
-                    href={apiKeyUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="provider-key-link"
-                    title={t('settings.openApiKeyPage')}
-                    aria-label={t('settings.openApiKeyPage')}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <ExternalLink size={15} />
-                  </a>
-                )}
-              </div>
+              <button
+                type="button"
+                className="provider-header-trigger"
+                aria-expanded={isExpanded}
+                onClick={() => setExpandedProviders((prev) => ({ ...prev, [prov.id]: !isExpanded }))}
+              >
+                {isExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                <span className="provider-header-name">{prov.name}</span>
+              </button>
+              {apiKeyUrl && (
+                <a
+                  href={apiKeyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="provider-key-link"
+                  title={t('settings.openApiKeyPage')}
+                  aria-label={t('settings.openApiKeyPage')}
+                >
+                  <ExternalLink size={15} />
+                </a>
+              )}
               {prov.is_free ? (
                 <span className="tier-badge free" title={t('settings.offersFree')}>
                   <span className="tier-badge-dot" aria-hidden="true" />
@@ -2168,11 +2229,9 @@ function AdminPanelDesktop() {
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
             {prov.has_key ? (
               <button
+                type="button"
                 className="sync-btn"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleSync(prov.id)
-                }}
+                onClick={() => handleSync(prov.id)}
                 disabled={syncing[prov.id]}
               >
                 {syncing[prov.id] ? t('common.syncing') : t('settings.syncModels')}
@@ -2183,17 +2242,17 @@ function AdminPanelDesktop() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="sync-btn get-key-btn"
-                onClick={(e) => e.stopPropagation()}
               >
                 {t('settings.getApiKey')}
               </a>
             ) : null}
             <button
+              type="button"
+              role="switch"
+              aria-checked={prov.enabled}
+              aria-label={prov.name}
               className={`toggle-btn ${prov.enabled ? 'on' : 'off'}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                toggleProvider(prov.id, !prov.enabled)
-              }}
+              onClick={() => toggleProvider(prov.id, !prov.enabled)}
               title={prov.enabled ? t('common.active') : t('common.inactive')}
             >
               {prov.enabled ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
@@ -2223,7 +2282,6 @@ function AdminPanelDesktop() {
                       padding: '8px 12px',
                       fontSize: '13.5px',
                       fontFamily: 'var(--font-mono)',
-                      outline: 'none',
                       color: 'var(--ink)'
                     }}
                   />
@@ -2242,12 +2300,15 @@ function AdminPanelDesktop() {
                   name={`api-key-${prov.id}`}
                 />
                 <button
+                  type="button"
                   className="icon-btn"
                   onClick={() => setShowKey((s) => ({ ...s, [prov.id]: !s[prov.id] }))}
+                  aria-label={showKey[prov.id] ? t('login.hidePassword', { defaultValue: 'Ocultar chave' }) : t('login.showPassword', { defaultValue: 'Mostrar chave' })}
                 >
                   {showKey[prov.id] ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
                 <button
+                  type="button"
                   className={`save-btn ${saved[prov.id] ? 'saved' : ''}`}
                   onClick={() => saveKey(prov.id)}
                   disabled={prov.id === 'cloudflare' ? (!cfAccountId.trim() && !keys[prov.id]?.trim()) : !keys[prov.id]?.trim()}
@@ -2315,12 +2376,13 @@ function AdminPanelDesktop() {
                     borderRadius: 'var(--radius-sm)',
                     padding: '6px 12px',
                     fontSize: '13px',
-                    outline: 'none',
                     color: 'var(--ink)'
                   }}
                 />
                 {(!prov.is_free || prov.id === 'openrouter') && prov.models.some(isFreeModel) && (
                   <button
+                    type="button"
+                    aria-pressed={freeOnly}
                     onClick={() => setFreeFilters((prev) => ({ ...prev, [prov.id]: !freeOnly }))}
                     style={{
                       padding: '6px 12px',
@@ -2343,6 +2405,7 @@ function AdminPanelDesktop() {
             {prov.models.length > 0 && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', padding: '8px 0', borderBottom: '1px solid var(--hairline)' }}>
                 <button
+                  type="button"
                   onClick={() => handleToggleAll(prov.id, true)}
                   style={{
                     fontSize: '12px',
@@ -2358,6 +2421,7 @@ function AdminPanelDesktop() {
                   {prov.id === 'openrouter' ? t('settings.activateFreeModels') : 'Ativar Todos'}
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleToggleAll(prov.id, false)}
                   style={{
                     fontSize: '12px',
@@ -2396,6 +2460,7 @@ function AdminPanelDesktop() {
                             Não verificado
                           </span>
                           <button
+                            type="button"
                             onClick={(e) => { e.stopPropagation(); handleConfirmFree(m.id); }}
                             style={{
                               fontSize: '9px',
@@ -2433,21 +2498,25 @@ function AdminPanelDesktop() {
                           autoFocus
                         />
                       ) : (
-                        <span
+                        <button
+                          type="button"
                           className={`model-chip-ctx source-${m.context_source || 'default'}`}
                           onClick={() => startEditing(m.id, m.context_length)}
-                          style={{ cursor: 'pointer' }}
-                          title="Clique para editar o limite de contexto"
+                          title={t('settings.editContextTitle')}
+                          aria-label={t('settings.editContextTitle')}
                         >
                           {m.context_length >= 1000000
                             ? `${(m.context_length / 1000000).toFixed(0)}M`
                             : `${(m.context_length / 1000).toFixed(0)}K`}
-                        </span>
+                        </button>
                       )}
                       <button
+                        type="button"
                         className="chip-toggle"
                         onClick={() => toggleModel(m.id, !m.enabled)}
-                        title={m.enabled ? 'Desativar' : 'Ativar'}
+                        title={m.enabled ? t('common.deactivate') : t('common.activate')}
+                        aria-pressed={m.enabled}
+                        aria-label={`${m.enabled ? t('common.deactivate') : t('common.activate')} ${m.display_name}`}
                       >
                         {m.enabled ? <ToggleRight size={16} /> : <ToggleLeft size={16} />}
                       </button>
@@ -2502,6 +2571,7 @@ function AdminPanelDesktop() {
             {filteredMenuItems.map((item) => (
               <button
                 key={item.id}
+                type="button"
                 className={`settings-menu-item ${tab === item.id ? 'active' : ''}`}
                 onClick={() => setTab(item.id)}
               >
@@ -2521,7 +2591,7 @@ function AdminPanelDesktop() {
         </aside>
 
         <main className="settings-content-pane">
-          <button className="settings-close-btn" onClick={() => closeSettings()} title={t("common.close")}>
+          <button type="button" className="settings-close-btn" onClick={() => closeSettings()} title={t("common.close")} aria-label={t("common.close")}>
             <X size={18} />
           </button>
 
@@ -2573,8 +2643,7 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      fontSize: '14px',
-                      outline: 'none'
+                      fontSize: '14px'
                     }}
                   />
                 </div>
@@ -2594,8 +2663,7 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      fontSize: '14px',
-                      outline: 'none'
+                      fontSize: '14px'
                     }}
                   />
                 </div>
@@ -2614,8 +2682,7 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      fontSize: '14px',
-                      outline: 'none'
+                      fontSize: '14px'
                     }}
                   >
                     <option value="">{t("common.select")}</option>
@@ -2647,7 +2714,6 @@ function AdminPanelDesktop() {
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
                       fontSize: '14px',
-                      outline: 'none',
                       resize: 'none'
                     }}
                   />
@@ -2677,6 +2743,8 @@ function AdminPanelDesktop() {
                     borderRadius: 'var(--radius-md)'
                   }}>
                     <button
+                      type="button"
+                      aria-pressed={theme === 'system'}
                       onClick={() => setTheme('system')}
                       style={{
                         padding: '6px 12px',
@@ -2695,6 +2763,8 @@ function AdminPanelDesktop() {
                       Dispositivo
                     </button>
                     <button
+                      type="button"
+                      aria-pressed={theme === 'light'}
                       onClick={() => setTheme('light')}
                       style={{
                         padding: '6px 12px',
@@ -2713,6 +2783,8 @@ function AdminPanelDesktop() {
                       Claro
                     </button>
                     <button
+                      type="button"
+                      aria-pressed={theme === 'dark'}
                       onClick={() => setTheme('dark')}
                       style={{
                         padding: '6px 12px',
@@ -2746,7 +2818,6 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      outline: 'none',
                       fontSize: '13px',
                       maxWidth: '220px'
                     }}
@@ -2771,7 +2842,6 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      outline: 'none',
                       fontSize: '13px'
                     }}
                     value={chatFont}
@@ -2795,7 +2865,6 @@ function AdminPanelDesktop() {
                       border: '1px solid var(--hairline)',
                       background: 'var(--surface-card)',
                       color: 'var(--ink)',
-                      outline: 'none',
                       fontSize: '13px'
                     }}
                     value={modelSortMode}
@@ -2817,6 +2886,7 @@ function AdminPanelDesktop() {
                     <p style={{ fontSize: '13px', color: 'var(--muted)', marginTop: '2px' }}>{t('settings.providersDesc')}</p>
                   </div>
                   <button
+                    type="button"
                     className="sync-btn"
                     onClick={handleSyncAll}
                     disabled={syncingAll || providers.every((p) => !p.has_key)}
@@ -2941,9 +3011,11 @@ function AdminPanelDesktop() {
                               )}
                               {u.id !== user?.id && (
                                 <button
+                                  type="button"
                                   className="user-delete-btn"
                                   onClick={() => handleDeleteUser(u.id, u.username)}
                                   title={t("settings.deleteUserTitle")}
+                                  aria-label={t("settings.deleteUserTitle")}
                                 >
                                   <Trash2 size={14} />
                                 </button>

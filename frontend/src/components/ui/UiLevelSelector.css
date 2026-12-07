@@ -20,7 +20,7 @@
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   color: var(--ink);
-  outline: none;
+  outline: 2px solid transparent;
   width: 100%;
 }
 
@@ -37,6 +37,8 @@
 }
 
 .ui-level-card:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--primary);
 }
 

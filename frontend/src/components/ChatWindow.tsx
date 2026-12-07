@@ -876,28 +876,20 @@ export function ChatWindow() {
             const IconComponent = activeChipIcon
             return (
               <div className="chip-submenu-full">
-                <div
-                  className="chip-submenu-header"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => setOpenChip(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      setOpenChip(null)
-                    }
-                  }}
-                  aria-label={t('common.close')}
-                >
-                  {IconComponent && <IconComponent size={14} />}
-                  <span>{activeChipLabel}</span>
+                <div className="chip-submenu-header">
+                  <button
+                    type="button"
+                    className="chip-submenu-title-btn"
+                    onClick={() => setOpenChip(null)}
+                    aria-label={t('common.close')}
+                  >
+                    {IconComponent && <IconComponent size={14} />}
+                    <span>{activeChipLabel}</span>
+                  </button>
                   <button
                     type="button"
                     className="chip-submenu-close custom-tooltip-trigger"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setOpenChip(null)
-                    }}
+                    onClick={() => setOpenChip(null)}
                     data-tooltip={t('common.close')}
                     aria-label={t('common.close')}
                   >

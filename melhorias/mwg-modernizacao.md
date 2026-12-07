@@ -164,15 +164,16 @@
 ### `T-08` — Acessibilidade Semântica e Foco Visível
 - **Achados:** `MWG-M03`.
 - **Checklist:**
-  - [ ] Ler guia `accessibility`.
-  - [ ] Converter `div[onClick]` / `div[role="button"]` em `<button type="button">` (ou estruturar botões irmãos em `ChatWindow.tsx:879-891` para eliminar botão aninhado dentro de `role="button"`), preservando exatamente a aparência via CSS (`AdminPanel.tsx`, `ProjectsPanel.tsx`, `ChatWindow.tsx`).
-  - [ ] Adicionar `aria-label` adequado em todos os botões só-ícone que hoje têm apenas `title` ou `data-tooltip` (`AdminPanel.tsx`, `AttachmentChip.tsx`).
-  - [ ] Substituir `outline: none` órfãos por anel `:focus-visible` com contraste ≥ 3:1 (em `index.css` e `UiLevelSelector.css`).
-  - [ ] Verificar alvos de toque ≥ 44px no mobile.
+  - [x] Ler guia `accessibility`.
+  - [x] Converter `div[onClick]` / `div[role="button"]` em `<button type="button">` (ou estruturar botões irmãos em `ChatWindow.tsx:879-891` para eliminar botão aninhado dentro de `role="button"`), preservando exatamente a aparência via CSS (`AdminPanel.tsx`, `ProjectsPanel.tsx`, `ChatWindow.tsx`, `AttachmentChip.tsx`).
+  - [x] Adicionar `aria-label` adequado em todos os botões só-ícone que hoje têm apenas `title` ou `data-tooltip` (`AdminPanel.tsx`, `AttachmentChip.tsx`, `ProjectsPanel.tsx`).
+  - [x] Substituir `outline: none` órfãos por anel `:focus-visible` com contraste ≥ 3:1 (em `index.css` e `UiLevelSelector.css`).
+  - [x] Verificar alvos de toque ≥ 44px no mobile.
 - **Arquivos tocados:** `frontend/src/components/AdminPanel.tsx`, `frontend/src/components/ProjectsPanel.tsx`, `frontend/src/components/ChatWindow.tsx`, `frontend/src/components/AttachmentChip.tsx`, `frontend/src/components/ui/UiLevelSelector.css`, `frontend/src/index.css`.
 - **Critério de aceite:** Navegação completa via `Tab`/`Enter`/`Space`, nenhum controle interativo aninhado, nenhum botão só-ícone sem nome acessível, foco visível preservado em todos os inputs e botões.
 - **Como testar:** `npm run build`, `npm test`, auditoria automatizada com `@axe-core/playwright` (ou inspeção no Accessibility Tree do DevTools).
 - **Como reverter:** `git revert <commit-T-08>`.
+- **Resultado da verificação:** `legacy-scan src/components --json`: `totalFindings: 0` (65 arquivos escaneados); `legacy-scan src/index.css --json`: `totalFindings: 0` (1 arquivo escaneado); `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 222/222 PASS (200 unitários incluindo `scrollPolicy.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Auditoria interativa em navegador (`@axe-core/playwright` / Tab manual) não executada nesta sessão (conformidade estrutural, semântica, anéis `:focus-visible`/`:focus-within` e alvos de toque `>= 44px` em `@media (max-width: 768px), (pointer: coarse)` verificados no código).
 
 ### `T-09` — Migração de Modais Customizados para `<dialog>` Nativo (`showModal` + `closedby`)
 - **Achados:** `MWG-M02` *(depende da Decisão #4)*.
