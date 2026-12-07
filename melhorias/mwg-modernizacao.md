@@ -178,14 +178,15 @@
 ### `T-09` — Migração de Modais Customizados para `<dialog>` Nativo (`showModal` + `closedby`)
 - **Achados:** `MWG-M02` *(depende da Decisão #4)*.
 - **Checklist:**
-  - [ ] Ler guias `dialog`, `light-dismiss-a-dialog`, `prevent-page-scroll-under-modal-dialog`, `platform-controls-dismiss-dialog`.
-  - [ ] Criar componente base reutilizável `ModalDialog` (`frontend/src/components/ui/ModalDialog.tsx`) usando `<dialog>` + `showModal()` + `closedby="any"` (com fallback `pointerdown`/`pointerup` se `!('closedBy' in HTMLDialogElement.prototype)`), sem `role="dialog"`, `aria-modal`, listener manual de `Escape` ou `body.style.overflow = 'hidden'`.
-  - [ ] Adicionar regras CSS globais para `dialog:modal { overscroll-behavior: contain; }` e `dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }` em `index.css`.
-  - [ ] Migrar modais de confirmação/renomeação/visualização simples (`Sidebar`, `ConversationsPanel`, `MemoryOnboarding`, `AttachmentChip`, `DreamFullHistoryModal`, `DreamPreviewModal`, `ImageLightbox`, `ProjectsPanel`, `BottomSheet`, `SourceShelf`, `AdminPanel`) de forma incremental ou agrupada.
-- **Arquivos tocados:** `frontend/src/components/ui/ModalDialog.tsx` (novo), `BottomSheet.tsx`, `ImageLightbox.tsx`, `MemoryOnboarding.tsx`, `DreamFullHistoryModal.tsx`, `DreamPreviewModal.tsx`, `Sidebar.tsx`, `ConversationsPanel.tsx`, `AttachmentChip.tsx`, `ProjectsPanel.tsx`, `AdminPanel.tsx`, `SourceShelf.tsx`, `index.css`.
+  - [x] Ler guias `dialog`, `light-dismiss-a-dialog`, `prevent-page-scroll-under-modal-dialog`, `platform-controls-dismiss-dialog`.
+  - [x] Criar componente base reutilizável `ModalDialog` (`frontend/src/components/ui/ModalDialog.tsx`) usando `<dialog>` + `showModal()` + `closedby="any"` (com fallback `pointerdown`/`pointerup` se `!('closedBy' in HTMLDialogElement.prototype)`), sem `role="dialog"`, `aria-modal`, listener manual de `Escape` ou `body.style.overflow = 'hidden'`.
+  - [x] Adicionar regras CSS globais para `dialog:modal { overscroll-behavior: contain; }` e `dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }` em `index.css`.
+  - [x] Migrar modais de confirmação/renomeação/visualização simples (`Sidebar`, `ConversationsPanel`, `MemoryOnboarding`, `AttachmentChip`, `DreamFullHistoryModal`, `DreamPreviewModal`, `ImageLightbox`, `ProjectsPanel`, `BottomSheet`, `SourceShelf`, `AdminPanel`, `UserMemoryPanel`, `DreamJournalSection`) de forma incremental ou agrupada.
+- **Arquivos tocados:** `frontend/src/components/ui/ModalDialog.tsx` (novo), `frontend/src/lib/modalDialog.ts` (novo), `frontend/src/lib/modalDialog.test.ts` (novo), `frontend/scripts/tests/modal-dialog.ui.tsx` (novo), `frontend/scripts/tests/all.ui.tsx`, `App.tsx`, `BottomSheet.tsx`, `ImageLightbox.tsx`, `MemoryOnboarding.tsx`, `DreamFullHistoryModal.tsx`, `DreamPreviewModal.tsx`, `DreamJournalSection.tsx`, `UserMemoryPanel.tsx`, `Sidebar.tsx`, `ConversationsPanel.tsx`, `AttachmentChip.tsx`, `ProjectsPanel.tsx`, `AdminPanel.tsx`, `SourceShelf.tsx`, `index.css`.
 - **Critério de aceite:** Modais abrem na top layer, tornam o fundo `inert`, fecham via `Esc`/gesto voltar/clique no backdrop (`closedby="any"` + fallback Safari), restauram foco no gatilho ao fechar e bloqueiam scroll do fundo sem mutar `body.style.overflow`.
 - **Como testar:** `npm run build`, `npm test`, teste manual de teclado (`Tab`, `Esc`), clique fora e scroll sobre `::backdrop`.
 - **Como reverter:** `git revert <commit-T-09>`.
+- **Resultado da verificação:** `legacy-scan src/components --json`: `totalFindings: 0` (66 arquivos escaneados); `legacy-scan src/index.css --json`: `totalFindings: 0`; `legacy-scan src/lib/modalDialog.ts --json`: `totalFindings: 0`; `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 229/229 PASS (204 unitários incluindo `src/lib/modalDialog.test.ts` + 25 UI incluindo `scripts/tests/modal-dialog.ui.tsx`); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Verificação estrutural adicional: 0 ocorrências de `role="dialog"`, `aria-modal` ou `body.style.overflow` nos componentes migrados (permanecem apenas overlays não-modais de dropdowns/tooltips em `ChatWindow.tsx`, `Sidebar.tsx` e `RankBadge.tsx`, fora do escopo de `MWG-M02`). Teste manual interativo em navegador (`Tab`, `Esc`, clique no backdrop e scroll sobre `::backdrop`) não executado nesta sessão.
 
 ### `T-10` — Otimizações Avançadas Condicionais (`content-visibility` / Tokens `light-dark()` / SW `clientsClaim`)
 - **Achados:** `MWG-M09`, `MWG-M12` *(dependem das Decisões #7, #3 e #8; executar apenas os itens aprovados pelo usuário)*.
@@ -253,8 +254,9 @@ Para evitar conflitos de escrita nos mesmos arquivos (especialmente `index.css`,
 
 ---
 
-## 7. Registro da Fase 2 (A preencher após aprovação e execução)
+## 7. Registro da Fase 2
 
 - Branch: `chore/mwg-modernizacao`
-- Tarefas concluídas: *(pendente)*
-- Saldo final do `legacy-scan`: *(pendente)*
+- Tarefas concluídas: `T-01`, `T-02`, `T-03`, `T-04`, `T-05`, `T-06`, `T-07`, `T-08`, `T-09` (1 tarefa = 1 commit). `T-10` pendente de decisão (`#7` `content-visibility`, `#3` `light-dark()`/`MWG-M12`, `#8` `clientsClaim()`).
+- Saldo final do `legacy-scan`: `frontend/src/components` → 0 achados em 66 arquivos; `frontend/src/index.css` → 0 achados; `frontend/index.html` → 0 achados; `frontend/src/lib/clipboard.ts` e `frontend/src/lib/modalDialog.ts` → 0 achados. Achados fora de escopo mantidos por decisão explícita: `MWG-M10` (tooltips/Anchor Positioning, Decisão #6 — adiado), `MWG-M02` remanescente apenas em overlays não-modais de dropdowns (`ChatWindow.tsx`, `Sidebar.tsx`, `RankBadge.tsx`) e `NotificationBell.tsx` (popover ancorado com `role="dialog"`).
+- Estado dos testes ao final da Onda 3: `npm run build` PASS (0 erros TS), `npm test` 229/229 PASS (204 unitários + 25 UI), `npm run check:i18n:all` PASS (1540 chaves em 8 locales).

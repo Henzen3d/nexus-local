@@ -1,17 +1,15 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useId, useMemo, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   X,
   History,
   Search,
   Filter,
-  CheckCircle2,
-  RotateCcw,
-  AlertCircle,
   Moon,
 } from 'lucide-react'
 import type { DreamLogApi } from '../api/client'
 import { DreamLogCard } from './DreamLogCard'
+import { ModalDialog } from './ui/ModalDialog'
 
 interface DreamFullHistoryModalProps {
   isOpen: boolean
@@ -35,18 +33,7 @@ export function DreamFullHistoryModal({
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-
-  // Fechar ao pressionar tecla ESC
-  useEffect(() => {
-    if (!isOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isOpen, onClose])
+  const titleId = useId()
 
   // Filtragem combinada por busca e status
   const filteredLogs = useMemo(() => {
@@ -81,31 +68,23 @@ export function DreamFullHistoryModal({
     })
   }, [logs, searchQuery, statusFilter])
 
-  if (!isOpen) return null
-
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0, 0, 0, 0.65)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10002,
-        padding: '20px',
-        backdropFilter: 'blur(4px)',
-      }}
+    <ModalDialog
+      open={isOpen}
+      onClose={onClose}
+      closedBy="any"
+      className="nl-dialog-card nl-dialog-blur4"
+      style={{ '--nl-dialog-w': '780px' } as CSSProperties}
+      ariaLabelledBy={titleId}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{
           background: 'var(--canvas)',
           borderRadius: '16px',
           width: '100%',
           maxWidth: '780px',
-          maxHeight: '88vh',
+          maxHeight: 'min(88dvh, calc(100dvh - 32px))',
+          minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 24px 64px rgba(0, 0, 0, 0.4)',
@@ -141,7 +120,7 @@ export function DreamFullHistoryModal({
               <History size={20} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)' }}>
+              <h3 id={titleId} style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)' }}>
                 {t('memory.dreamJournalFullHistoryTitle', {
                   defaultValue: 'Histórico Completo do Diário de Sonhos',
                 })}
@@ -371,6 +350,6 @@ export function DreamFullHistoryModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   )
 }

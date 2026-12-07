@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useId, useRef, type CSSProperties } from 'react'
 import { MessageSquare, Plus, Search, Trash2, Star, CheckSquare, Square, X, Sliders, ListChecks, Pencil, Menu, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -8,6 +8,7 @@ import { useLocalDate } from '../hooks/useLocalDate'
 import { differenceInLocalDays, parseUtc } from '../lib/dates'
 import { isImeComposing } from '../lib/ime'
 import type { Conversation } from '../types'
+import { ModalDialog } from './ui/ModalDialog'
 
 export function ConversationsPanel() {
   const { t, i18n } = useTranslation()
@@ -44,6 +45,8 @@ export function ConversationsPanel() {
   const [renameId, setRenameId] = useState<string | null>(null)
   const [renameTitle, setRenameTitle] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const deleteTitleId = useId()
+  const renameTitleId = useId()
 
   // Referências para o gesto de toque/clique longo
   const longPressTimeout = useRef<any>(null)
@@ -468,55 +471,69 @@ export function ConversationsPanel() {
       )}
 
       {/* Modal Customizado de Confirmação de Exclusão */}
-      {confirmDeleteId && (
-        <div className="confirm-delete-modal-overlay" onClick={() => setConfirmDeleteId(null)}>
-          <div className="confirm-delete-modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>Excluir Conversa</h3>
-            <p>Tem certeza? Esta conversa será perdida para sempre.</p>
-            <div className="mobile-modal-actions">
-              <button className="mobile-modal-btn cancel" onClick={() => setConfirmDeleteId(null)}>
-                Cancelar
-              </button>
-              <button className="mobile-modal-btn danger" onClick={handleDelete}>
-                Apagar
-              </button>
-            </div>
+      <ModalDialog
+        open={Boolean(confirmDeleteId)}
+        onClose={() => setConfirmDeleteId(null)}
+        closedBy="any"
+        className="nl-dialog-card"
+        style={{ '--nl-dialog-w': '400px' } as CSSProperties}
+        ariaLabelledBy={deleteTitleId}
+      >
+        <div className="confirm-delete-modal-card">
+          <h3 id={deleteTitleId}>Excluir Conversa</h3>
+          <p>Tem certeza? Esta conversa será perdida para sempre.</p>
+          <div className="mobile-modal-actions">
+            <button
+              type="button"
+              autoFocus
+              className="mobile-modal-btn cancel"
+              onClick={() => setConfirmDeleteId(null)}
+            >
+              Cancelar
+            </button>
+            <button type="button" className="mobile-modal-btn danger" onClick={handleDelete}>
+              Apagar
+            </button>
           </div>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Modal Customizado de Renomeação */}
-      {renameId && (
-        <div className="confirm-delete-modal-overlay" onClick={() => setRenameId(null)}>
-          <div className="confirm-delete-modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>Renomear conversa</h3>
-            <div className="mobile-modal-input-wrapper">
-              <input
-                autoFocus
-                className="mobile-modal-input"
-                value={renameTitle}
-                onChange={(e) => setRenameTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    if (e.nativeEvent.isComposing || isImeComposing(e)) return
-                    e.preventDefault()
-                    handleRename()
-                  }
-                  if (e.key === 'Escape') setRenameId(null)
-                }}
-              />
-            </div>
-            <div className="mobile-modal-actions">
-              <button className="mobile-modal-btn cancel" onClick={() => setRenameId(null)}>
-                Cancelar
-              </button>
-              <button className="mobile-modal-btn primary" onClick={handleRename}>
-                Renomear
-              </button>
-            </div>
+      <ModalDialog
+        open={Boolean(renameId)}
+        onClose={() => setRenameId(null)}
+        closedBy="any"
+        className="nl-dialog-card"
+        style={{ '--nl-dialog-w': '400px' } as CSSProperties}
+        ariaLabelledBy={renameTitleId}
+      >
+        <div className="confirm-delete-modal-card">
+          <h3 id={renameTitleId}>Renomear conversa</h3>
+          <div className="mobile-modal-input-wrapper">
+            <input
+              autoFocus
+              className="mobile-modal-input"
+              value={renameTitle}
+              onChange={(e) => setRenameTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (e.nativeEvent.isComposing || isImeComposing(e)) return
+                  e.preventDefault()
+                  handleRename()
+                }
+              }}
+            />
+          </div>
+          <div className="mobile-modal-actions">
+            <button type="button" className="mobile-modal-btn cancel" onClick={() => setRenameId(null)}>
+              Cancelar
+            </button>
+            <button type="button" className="mobile-modal-btn primary" onClick={handleRename}>
+              Renomear
+            </button>
           </div>
         </div>
-      )}
+      </ModalDialog>
     </div>
   )
 }

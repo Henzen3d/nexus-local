@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react'
 import { X, AlertCircle, CheckCircle, Info, Sparkles } from 'lucide-react'
 import type { ToastItem } from './types'
 import { useTranslation } from 'react-i18next'
@@ -24,13 +24,44 @@ import { PwaInstallBanner } from './components/PwaInstallBanner'
 import { applyDocumentLang } from './i18n'
 import { UNAUTHORIZED_EVENT } from './api/client'
 import { MOBILE_BREAKPOINT, useIsMobile } from './hooks/useIsMobile'
+import { onDialogOpened } from './lib/modalDialog'
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
 function Toast() {
   const { t } = useTranslation()
   const toasts = useStore((s) => s.toasts)
   const hideToast = useStore((s) => s.hideToast)
+  const stackRef = useRef<HTMLDivElement>(null)
+  const hasToasts = toasts.length > 0
 
-  if (toasts.length === 0) return null
+  useIsomorphicLayoutEffect(() => {
+    if (!hasToasts) return
+    const promote = () => {
+      const el = stackRef.current as (HTMLDivElement & {
+        showPopover?: () => void
+        hidePopover?: () => void
+      }) | null
+      if (!el || typeof el.showPopover !== 'function') return
+      try {
+        if (
+          typeof el.matches === 'function' &&
+          el.matches(':popover-open') &&
+          typeof el.hidePopover === 'function'
+        ) {
+          el.hidePopover()
+        }
+        el.showPopover()
+      } catch {
+        /* ignore if unsupported or disconnected */
+      }
+    }
+    promote()
+    return onDialogOpened(promote)
+  }, [hasToasts])
+
+  if (!hasToasts) return null
 
   const getIcon = (type: ToastItem['type']) => {
     switch (type) {
@@ -47,7 +78,14 @@ function Toast() {
 
   // Pilha de até 3 toasts (o store descarta os mais antigos); o auto-hide é do store.
   return (
-    <div className="toast-stack" role="region" aria-live="polite" aria-label={t('toast.regionLabel', { defaultValue: 'Notificações' })}>
+    <div
+      ref={stackRef}
+      className="toast-stack"
+      role="region"
+      aria-live="polite"
+      aria-label={t('toast.regionLabel', { defaultValue: 'Notificações' })}
+      {...({ popover: 'manual' } as Record<string, unknown>)}
+    >
       {toasts.map((toast) => (
         <div key={toast.id} className={`toast-container toast-${toast.type}`}>
           <div className="toast-icon-wrapper">{getIcon(toast.type)}</div>

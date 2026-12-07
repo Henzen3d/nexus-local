@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Brain, Shield, Eye, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { ModalDialog } from './ui/ModalDialog'
 
 const STORAGE_KEY = 'nexuslocal_memory_onboarding_seen'
 
@@ -30,27 +31,16 @@ export function MemoryOnboarding() {
     setOpen(false)
   }
 
-  if (!open) return null
-
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="memory-onboarding-title"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1300, /* modal-backdrop layer */
-        background: 'rgba(0,0,0,0.55)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '20px',
-      }}
-      onClick={dismiss}
+    <ModalDialog
+      open={open}
+      onClose={dismiss}
+      closedBy="any"
+      ariaLabelledBy="memory-onboarding-title"
+      className="nl-dialog-card"
+      style={{ '--nl-dialog-w': '440px' } as CSSProperties}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{
           background: 'var(--canvas)',
           borderRadius: 'var(--radius-xl)',
@@ -117,6 +107,6 @@ export function MemoryOnboarding() {
           {t('memory.onboardingCta')}
         </button>
       </div>
-    </div>
+    </ModalDialog>
   )
 }

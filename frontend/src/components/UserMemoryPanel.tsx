@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useId, useState, useRef, type CSSProperties } from 'react'
 import {
   Briefcase,
   User,
@@ -40,6 +40,7 @@ import type { MemorySummary, Provider } from '../types'
 import { useStore } from '../store/useStore'
 import { DreamPreviewModal } from './DreamPreviewModal'
 import { DreamJournalSection } from './DreamJournalSection'
+import { ModalDialog } from './ui/ModalDialog'
 import { copyToClipboard, nextStatusAnnouncement } from '../lib/clipboard'
 
 interface MemoryFact {
@@ -83,6 +84,7 @@ export function UserMemoryPanel() {
   const [showPreview, setShowPreview] = useState(false)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [clearConfirm, setClearConfirm] = useState(false)
+  const previewTitleId = useId()
 
   // Global memory + extractor (B2)
   const [memoryEnabled, setMemoryEnabled] = useState(true)
@@ -1921,89 +1923,83 @@ export function UserMemoryPanel() {
       )}
 
       {/* Preview Modal for Injected System Prompt */}
-      {showPreview && (
+      <ModalDialog
+        open={showPreview}
+        onClose={() => setShowPreview(false)}
+        closedBy="any"
+        className="nl-dialog-card"
+        style={{ '--nl-dialog-w': '620px' } as CSSProperties}
+        ariaLabelledBy={previewTitleId}
+      >
         <div
-          onClick={() => setShowPreview(false)}
           style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '20px',
+            background: 'var(--canvas)',
+            borderRadius: '16px',
+            padding: '24px',
+            width: '100%',
+            maxWidth: '620px',
+            maxHeight: 'min(80dvh, calc(100dvh - 32px))',
+            overflow: 'auto',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
           }}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              background: 'var(--canvas)',
-              borderRadius: '16px',
-              padding: '24px',
-              width: '100%',
-              maxWidth: '620px',
-              maxHeight: '80vh',
-              overflow: 'auto',
-              boxShadow: '0 20px 60px rgba(0,0,0,0.3)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)', display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <Eye size={18} style={{ color: 'var(--primary)' }} />
-                {t('memory.previewTitle')}
-              </h3>
-              <button
-                onClick={() => setShowPreview(false)}
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)' }}
-              >
-                <X size={20} />
-              </button>
-            </div>
-
-            {previewLoading ? (
-              <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '24px' }}>
-                {t('memory.previewLoading')}
-              </p>
-            ) : preview ? (
-              <>
-                <div style={{ display: 'flex', gap: '12px', marginBottom: '14px' }}>
-                  <span style={{ fontSize: '12px', background: 'var(--surface-soft)', borderRadius: '6px', padding: '4px 10px', color: 'var(--muted)' }}>
-                    {t('memory.previewActiveFacts', { count: preview.fact_count })}
-                  </span>
-                  <span style={{ fontSize: '12px', background: 'var(--surface-soft)', borderRadius: '6px', padding: '4px 10px', color: 'var(--muted)' }}>
-                    {t('memory.previewChars', { chars: preview.block_chars, tokens: Math.round(preview.block_chars / 4) })}
-                  </span>
-                </div>
-                <pre
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    fontSize: '12.5px',
-                    color: 'var(--body)',
-                    lineHeight: '1.6',
-                    background: 'var(--surface-card)',
-                    borderRadius: '10px',
-                    padding: '16px',
-                    border: '1px solid var(--hairline)',
-                    margin: 0,
-                  }}
-                >
-                  {preview.block || t('memory.previewEmpty')}
-                </pre>
-                <p style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '12px', marginBottom: 0 }}>
-                  {t('memory.previewHint')}
-                </p>
-              </>
-            ) : (
-              <div style={{ display: 'flex', gap: '8px', color: 'var(--warning, #f59e0b)', alignItems: 'center' }}>
-                <AlertTriangle size={16} />
-                <span style={{ fontSize: '13px' }}>{t('memory.previewFail')}</span>
-              </div>
-            )}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+            <h3 id={previewTitleId} style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)', display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <Eye size={18} style={{ color: 'var(--primary)' }} />
+              {t('memory.previewTitle')}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowPreview(false)}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)' }}
+              aria-label={t('common.close')}
+            >
+              <X size={20} />
+            </button>
           </div>
+
+          {previewLoading ? (
+            <p style={{ color: 'var(--muted)', textAlign: 'center', padding: '24px' }}>
+              {t('memory.previewLoading')}
+            </p>
+          ) : preview ? (
+            <>
+              <div style={{ display: 'flex', gap: '12px', marginBottom: '14px' }}>
+                <span style={{ fontSize: '12px', background: 'var(--surface-soft)', borderRadius: '6px', padding: '4px 10px', color: 'var(--muted)' }}>
+                  {t('memory.previewActiveFacts', { count: preview.fact_count })}
+                </span>
+                <span style={{ fontSize: '12px', background: 'var(--surface-soft)', borderRadius: '6px', padding: '4px 10px', color: 'var(--muted)' }}>
+                  {t('memory.previewChars', { chars: preview.block_chars, tokens: Math.round(preview.block_chars / 4) })}
+                </span>
+              </div>
+              <pre
+                style={{
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  fontSize: '12.5px',
+                  color: 'var(--body)',
+                  lineHeight: '1.6',
+                  background: 'var(--surface-card)',
+                  borderRadius: '10px',
+                  padding: '16px',
+                  border: '1px solid var(--hairline)',
+                  margin: 0,
+                }}
+              >
+                {preview.block || t('memory.previewEmpty')}
+              </pre>
+              <p style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '12px', marginBottom: 0 }}>
+                {t('memory.previewHint')}
+              </p>
+            </>
+          ) : (
+            <div style={{ display: 'flex', gap: '8px', color: 'var(--warning, #f59e0b)', alignItems: 'center' }}>
+              <AlertTriangle size={16} />
+              <span style={{ fontSize: '13px' }}>{t('memory.previewFail')}</span>
+            </div>
+          )}
         </div>
-      )}
+      </ModalDialog>
 
       {/* Dry-Run Diff Preview Modal (Phase 4.C) */}
       <DreamPreviewModal
@@ -2016,36 +2012,28 @@ export function UserMemoryPanel() {
       />
 
       {/* Import memory from other AI providers (Claude-style) */}
-      {showImportAi && (
+      <ModalDialog
+        open={showImportAi}
+        onClose={() => !importingText && setShowImportAi(false)}
+        canClose={() => !importingText}
+        closedBy={importingText ? 'none' : 'any'}
+        className="nl-dialog-card"
+        style={{ '--nl-dialog-w': '560px' } as CSSProperties}
+        ariaLabelledBy="import-ai-title"
+      >
         <div
-          onClick={() => !importingText && setShowImportAi(false)}
           style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 9999,
-            padding: '16px',
+            background: 'var(--canvas)',
+            borderRadius: '16px',
+            padding: '22px 24px',
+            width: '100%',
+            maxWidth: '560px',
+            maxHeight: 'min(90dvh, calc(100dvh - 32px))',
+            overflow: 'auto',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
+            border: '1px solid var(--hairline)',
           }}
         >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-labelledby="import-ai-title"
-            style={{
-              background: 'var(--canvas)',
-              borderRadius: '16px',
-              padding: '22px 24px',
-              width: '100%',
-              maxWidth: '560px',
-              maxHeight: '90vh',
-              overflow: 'auto',
-              boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
-              border: '1px solid var(--hairline)',
-            }}
-          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
               <div>
                 <h3
@@ -2242,8 +2230,7 @@ export function UserMemoryPanel() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </ModalDialog>
     </div>
   )
 }

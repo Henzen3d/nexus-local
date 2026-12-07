@@ -1,10 +1,10 @@
-import { useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useId, useState } from 'react'
 import { MoreVertical, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { WebSearchSource } from '../types'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { BottomSheet } from './ui/BottomSheet'
+import { ModalDialog } from './ui/ModalDialog'
 import { faviconUrl, pageCountKey, sourceHost } from '../lib/sourceCards'
 
 function Favicon({ url, size = 18 }: { url: string; size?: number }) {
@@ -68,20 +68,30 @@ function SourceCards({ sources }: { sources: WebSearchSource[] }) {
   )
 }
 
-function SourceSidePanel({ title, onClose, sources }: { title: string; onClose: () => void; sources: WebSearchSource[] }) {
+function SourceSidePanel({
+  open,
+  title,
+  onClose,
+  sources,
+}: {
+  open: boolean
+  title: string
+  onClose: () => void
+  sources: WebSearchSource[]
+}) {
   const { t } = useTranslation()
-  if (typeof document === 'undefined') return null
-  return createPortal(
-    <div className="source-panel-overlay" onClick={onClose} role="presentation">
-      <aside
-        className="source-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        onClick={(e) => e.stopPropagation()}
-      >
+  const titleId = useId()
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closedBy="any"
+      className="nl-dialog-drawer"
+      ariaLabelledBy={titleId}
+    >
+      <aside className="source-panel">
         <header className="source-panel-header">
-          <h2>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           <button type="button" className="source-panel-close" onClick={onClose} aria-label={t('common.close')}>
             <X size={18} />
           </button>
@@ -90,8 +100,7 @@ function SourceSidePanel({ title, onClose, sources }: { title: string; onClose: 
           <SourceCards sources={sources} />
         </div>
       </aside>
-    </div>,
-    document.body,
+    </ModalDialog>
   )
 }
 
@@ -118,7 +127,7 @@ export function SourceShelf({ sources }: { sources: WebSearchSource[] }) {
           <SourceCards sources={sources} />
         </BottomSheet>
       ) : (
-        open && <SourceSidePanel title={title} onClose={() => setOpen(false)} sources={sources} />
+        <SourceSidePanel open={open} title={title} onClose={() => setOpen(false)} sources={sources} />
       )}
     </>
   )

@@ -1,7 +1,7 @@
-import { useEffect, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { type CSSProperties, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { ModalDialog } from './ModalDialog'
 
 export interface BottomSheetProps {
   open: boolean
@@ -18,8 +18,8 @@ export interface BottomSheetProps {
 }
 
 /**
- * Shared mobile bottom sheet: portal, scroll lock, Escape, overlay dismiss,
- * handle + close + title. Works in light and dark via design tokens.
+ * Shared mobile bottom sheet: native <dialog> top-layer, backdrop dismiss,
+ * Escape/back-gesture close, handle + close + title. Works in light and dark via design tokens.
  */
 export function BottomSheet({
   open,
@@ -32,36 +32,22 @@ export function BottomSheet({
   maxHeight,
 }: BottomSheetProps) {
   const { t } = useTranslation()
+  const dialogStyle = maxHeight
+    ? ({ '--nl-sheet-max-h': maxHeight } as CSSProperties)
+    : undefined
 
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', handler)
-    return () => document.removeEventListener('keydown', handler)
-  }, [open, onClose])
-
-  useEffect(() => {
-    if (!open) return
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.body.style.overflow = prev
-    }
-  }, [open])
-
-  if (!open || typeof document === 'undefined') return null
-
-  return createPortal(
-    <div className="nl-sheet-overlay" onClick={onClose} role="presentation">
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closedBy="any"
+      className="nl-dialog-sheet"
+      style={dialogStyle}
+      ariaLabel={ariaLabel || title}
+    >
       <div
         className={`nl-sheet ${className}`.trim()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={ariaLabel || title}
         style={maxHeight ? { maxHeight } : undefined}
-        onClick={(e) => e.stopPropagation()}
       >
         {showHandle && <div className="nl-sheet-handle" aria-hidden="true" />}
         <div className="nl-sheet-header">
@@ -78,7 +64,6 @@ export function BottomSheet({
         </div>
         <div className="nl-sheet-body">{children}</div>
       </div>
-    </div>,
-    document.body
+    </ModalDialog>
   )
 }

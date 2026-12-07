@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Moon,
@@ -18,6 +18,7 @@ import type { DreamLogApi, DreamBreakerStatusApi } from '../api/client'
 import { dreamStepState } from '../lib/dreamLog'
 import { DreamLogCard } from './DreamLogCard'
 import { DreamFullHistoryModal } from './DreamFullHistoryModal'
+import { ModalDialog } from './ui/ModalDialog'
 
 interface DreamJournalSectionProps {
   logs: DreamLogApi[]
@@ -52,6 +53,7 @@ export function DreamJournalSection({
   const [confirmRollbackLog, setConfirmRollbackLog] = useState<DreamLogApi | null>(null)
   const [isExpanded, setIsExpanded] = useState(false)
   const [isFullModalOpen, setIsFullModalOpen] = useState(false)
+  const rollbackTitleId = useId()
 
   const stepsList = [
     { id: 'snapshot', label: t('memory.dreamStep1') },
@@ -357,23 +359,16 @@ export function DreamJournalSection({
       )}
 
       {/* Confirmation Modal for Rollback */}
-      {confirmRollbackLog && (
-        <div
-          onClick={() => setConfirmRollbackLog(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 10005,
-            padding: '20px',
-            backdropFilter: 'blur(3px)',
-          }}
-        >
+      <ModalDialog
+        open={Boolean(confirmRollbackLog)}
+        onClose={() => setConfirmRollbackLog(null)}
+        closedBy="any"
+        className="nl-dialog-card nl-dialog-blur3"
+        style={{ '--nl-dialog-w': '460px' } as CSSProperties}
+        ariaLabelledBy={rollbackTitleId}
+      >
+        {confirmRollbackLog && (
           <div
-            onClick={(e) => e.stopPropagation()}
             style={{
               background: 'var(--canvas)',
               borderRadius: '14px',
@@ -399,7 +394,7 @@ export function DreamJournalSection({
               >
                 <RotateCcw size={16} />
               </div>
-              <h4 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--ink)' }}>
+              <h4 id={rollbackTitleId} style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: 'var(--ink)' }}>
                 Reverter Consolidação
               </h4>
             </div>
@@ -413,6 +408,7 @@ export function DreamJournalSection({
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button
                 type="button"
+                autoFocus
                 onClick={() => setConfirmRollbackLog(null)}
                 style={{
                   padding: '7px 14px',
@@ -449,8 +445,8 @@ export function DreamJournalSection({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalDialog>
 
       {/* History Log List */}
       {loading ? (

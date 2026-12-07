@@ -32,6 +32,7 @@ import { isImeComposing } from '../lib/ime'
 import { playSpeech, saveTtsPrefs, useTtsPrefs } from '../lib/ttsPlayer'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { UiLevelSelector } from './ui/UiLevelSelector'
+import { ModalDialog } from './ui/ModalDialog'
 
 type Tab = 'general' | 'providers' | 'router' | 'rankings' | 'cache' | 'tools' | 'users' | 'dashboard' | 'memory' | 'proactive' | 'logs'
 
@@ -1687,181 +1688,188 @@ function AdminPanelMobile() {
          BOTTOM SHEETS FOR QUICK SELECT preference rows
          ───────────────────────────────────────────────────────────────────────────── */}
 
-      {/* Theme Bottom Sheet */}
-      {activeBottomSheet === 'theme' && (
-        <div className="bottom-sheet-overlay" onClick={() => setActiveBottomSheet(null)}>
-          <div className="bottom-sheet-container" onClick={(e) => e.stopPropagation()}>
-            <div className="bottom-sheet-header">
-              <span className="bottom-sheet-title">{t("settings.colorMode")}</span>
-              <button 
-                type="button"
-                className="bottom-sheet-close-btn"
-                style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
-                onClick={() => setActiveBottomSheet(null)}
-                aria-label={t('common.close')}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="bottom-sheet-options">
-              {[
-                { id: 'system' as const, label: t('settings.themeDevice'), icon: <Monitor size={16} /> },
-                { id: 'light' as const, label: t('settings.themeLight'), icon: <Sun size={16} /> },
-                { id: 'dark' as const, label: t('settings.themeDark'), icon: <Moon size={16} /> }
-              ].map((opt) => (
-                <button 
-                  key={opt.id}
-                  type="button"
-                  className={`bottom-sheet-option ${theme === opt.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setTheme(opt.id)
-                    triggerHaptic(15)
-                    setActiveBottomSheet(null)
-                  }}
-                >
-                  <span className="bottom-sheet-option-left">
-                    {opt.icon}
-                    <span>{opt.label}</span>
-                  </span>
-                  {theme === opt.id && <Check size={16} />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-
-      {activeBottomSheet === 'language' && (
-        <div className="bottom-sheet-overlay" onClick={() => setActiveBottomSheet(null)}>
-          <div className="bottom-sheet-container" onClick={(e) => e.stopPropagation()}>
-            <div className="bottom-sheet-header">
-              <span className="bottom-sheet-title">{t('settings.languageTitle')}</span>
-              <button
-                type="button"
-                className="bottom-sheet-close-btn"
-                style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
-                onClick={() => setActiveBottomSheet(null)}
-                aria-label={t('common.close')}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="bottom-sheet-options">
-              {SUPPORTED_LOCALES.map((opt) => (
+      {/* Mobile Settings Bottom Sheets */}
+      <ModalDialog
+        open={activeBottomSheet !== null}
+        onClose={() => setActiveBottomSheet(null)}
+        closedBy="any"
+        className="nl-dialog-sheet"
+        ariaLabel={
+          activeBottomSheet === 'theme'
+            ? t('settings.colorMode')
+            : activeBottomSheet === 'language'
+            ? t('settings.languageTitle')
+            : activeBottomSheet === 'font'
+            ? t('settings.fontStyleChat')
+            : t('settings.uiLevelTitle')
+        }
+      >
+        <div className="bottom-sheet-container">
+          {activeBottomSheet === 'theme' && (
+            <>
+              <div className="bottom-sheet-header">
+                <span className="bottom-sheet-title">{t("settings.colorMode")}</span>
                 <button
-                  key={opt.code}
                   type="button"
-                  className={`bottom-sheet-option ${locale === opt.code ? 'active' : ''}`}
-                  onClick={() => {
-                    handleLocaleChange(opt.code)
-                    triggerHaptic(15)
-                    setActiveBottomSheet(null)
-                  }}
+                  className="bottom-sheet-close-btn"
+                  style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
+                  onClick={() => setActiveBottomSheet(null)}
+                  aria-label={t('common.close')}
                 >
-                  <span className="bottom-sheet-option-left">
-                    <Languages size={16} />
-                    <span>{opt.nativeName}</span>
-                  </span>
-                  {locale === opt.code && <Check size={16} />}
+                  <X size={16} />
                 </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Font Bottom Sheet */}
-      {activeBottomSheet === 'font' && (
-        <div className="bottom-sheet-overlay" onClick={() => setActiveBottomSheet(null)}>
-          <div className="bottom-sheet-container" onClick={(e) => e.stopPropagation()}>
-            <div className="bottom-sheet-header">
-              <span className="bottom-sheet-title">{t("settings.fontStyleChat")}</span>
-              <button 
-                type="button"
-                className="bottom-sheet-close-btn"
-                style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
-                onClick={() => setActiveBottomSheet(null)}
-                aria-label={t('common.close')}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="bottom-sheet-options">
-              {[
-                { id: 'sans' as const, label: t('settings.fontSans') },
-                { id: 'serif' as const, label: t('settings.fontSerif') },
-                { id: 'mono' as const, label: t('settings.fontMono') },
-              ].map((opt) => (
-                <button 
-                  key={opt.id}
-                  type="button"
-                  className={`bottom-sheet-option ${chatFont === opt.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setChatFont(opt.id)
-                    triggerHaptic(15)
-                    setActiveBottomSheet(null)
-                  }}
-                >
-                  <span className="bottom-sheet-option-left">
-                    <Type size={16} />
-                    <span style={{ fontFamily: opt.id === 'sans' ? 'var(--font-body)' : opt.id === 'serif' ? 'var(--font-serif)' : 'var(--font-mono)' }}>
-                      {opt.label}
+              </div>
+              <div className="bottom-sheet-options">
+                {[
+                  { id: 'system' as const, label: t('settings.themeDevice'), icon: <Monitor size={16} /> },
+                  { id: 'light' as const, label: t('settings.themeLight'), icon: <Sun size={16} /> },
+                  { id: 'dark' as const, label: t('settings.themeDark'), icon: <Moon size={16} /> }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`bottom-sheet-option ${theme === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setTheme(opt.id)
+                      triggerHaptic(15)
+                      setActiveBottomSheet(null)
+                    }}
+                  >
+                    <span className="bottom-sheet-option-left">
+                      {opt.icon}
+                      <span>{opt.label}</span>
                     </span>
-                  </span>
-                  {chatFont === opt.id && <Check size={16} />}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+                    {theme === opt.id && <Check size={16} />}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
-      {/* UiLevel Bottom Sheet */}
-      {activeBottomSheet === 'uiLevel' && (
-        <div className="bottom-sheet-overlay" onClick={() => setActiveBottomSheet(null)}>
-          <div className="bottom-sheet-container" onClick={(e) => e.stopPropagation()}>
-            <div className="bottom-sheet-header">
-              <span className="bottom-sheet-title">{t('settings.uiLevelTitle')}</span>
-              <button 
-                type="button"
-                className="bottom-sheet-close-btn"
-                style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }} 
-                onClick={() => setActiveBottomSheet(null)}
-                aria-label={t('common.close')}
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="bottom-sheet-options">
-              {[
-                { id: 'simple' as const, label: t('settings.uiLevelSimpleTitle'), desc: t('settings.uiLevelSimpleDesc') },
-                { id: 'intermediate' as const, label: t('settings.uiLevelIntermediateTitle'), desc: t('settings.uiLevelIntermediateDesc') },
-                { id: 'advanced' as const, label: t('settings.uiLevelAdvancedTitle'), desc: t('settings.uiLevelAdvancedDesc') },
-              ].map((opt) => (
-                <button 
-                  key={opt.id}
+          {activeBottomSheet === 'language' && (
+            <>
+              <div className="bottom-sheet-header">
+                <span className="bottom-sheet-title">{t('settings.languageTitle')}</span>
+                <button
                   type="button"
-                  className={`bottom-sheet-option ${uiLevel === opt.id ? 'active' : ''}`}
-                  onClick={() => {
-                    setUiLevel(opt.id)
-                    if (opt.id === 'simple') selectModel('auto', 'auto')
-                    triggerHaptic(15)
-                    setActiveBottomSheet(null)
-                  }}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}
+                  className="bottom-sheet-close-btn"
+                  style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
+                  onClick={() => setActiveBottomSheet(null)}
+                  aria-label={t('common.close')}
                 >
-                  <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                    <span style={{ fontWeight: 600 }}>{opt.label}</span>
-                    {uiLevel === opt.id && <Check size={16} />}
-                  </span>
-                  <span style={{ fontSize: '12px', color: 'var(--muted)' }}>{opt.desc}</span>
+                  <X size={16} />
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
+              <div className="bottom-sheet-options">
+                {SUPPORTED_LOCALES.map((opt) => (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    className={`bottom-sheet-option ${locale === opt.code ? 'active' : ''}`}
+                    onClick={() => {
+                      handleLocaleChange(opt.code)
+                      triggerHaptic(15)
+                      setActiveBottomSheet(null)
+                    }}
+                  >
+                    <span className="bottom-sheet-option-left">
+                      <Languages size={16} />
+                      <span>{opt.nativeName}</span>
+                    </span>
+                    {locale === opt.code && <Check size={16} />}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {activeBottomSheet === 'font' && (
+            <>
+              <div className="bottom-sheet-header">
+                <span className="bottom-sheet-title">{t("settings.fontStyleChat")}</span>
+                <button
+                  type="button"
+                  className="bottom-sheet-close-btn"
+                  style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
+                  onClick={() => setActiveBottomSheet(null)}
+                  aria-label={t('common.close')}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="bottom-sheet-options">
+                {[
+                  { id: 'sans' as const, label: t('settings.fontSans') },
+                  { id: 'serif' as const, label: t('settings.fontSerif') },
+                  { id: 'mono' as const, label: t('settings.fontMono') },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`bottom-sheet-option ${chatFont === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setChatFont(opt.id)
+                      triggerHaptic(15)
+                      setActiveBottomSheet(null)
+                    }}
+                  >
+                    <span className="bottom-sheet-option-left">
+                      <Type size={16} />
+                      <span style={{ fontFamily: opt.id === 'sans' ? 'var(--font-body)' : opt.id === 'serif' ? 'var(--font-serif)' : 'var(--font-mono)' }}>
+                        {opt.label}
+                      </span>
+                    </span>
+                    {chatFont === opt.id && <Check size={16} />}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {activeBottomSheet === 'uiLevel' && (
+            <>
+              <div className="bottom-sheet-header">
+                <span className="bottom-sheet-title">{t('settings.uiLevelTitle')}</span>
+                <button
+                  type="button"
+                  className="bottom-sheet-close-btn"
+                  style={{ padding: '6px', borderRadius: '50%', background: 'var(--surface-soft)' }}
+                  onClick={() => setActiveBottomSheet(null)}
+                  aria-label={t('common.close')}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="bottom-sheet-options">
+                {[
+                  { id: 'simple' as const, label: t('settings.uiLevelSimpleTitle'), desc: t('settings.uiLevelSimpleDesc') },
+                  { id: 'intermediate' as const, label: t('settings.uiLevelIntermediateTitle'), desc: t('settings.uiLevelIntermediateDesc') },
+                  { id: 'advanced' as const, label: t('settings.uiLevelAdvancedTitle'), desc: t('settings.uiLevelAdvancedDesc') },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`bottom-sheet-option ${uiLevel === opt.id ? 'active' : ''}`}
+                    onClick={() => {
+                      setUiLevel(opt.id)
+                      if (opt.id === 'simple') selectModel('auto', 'auto')
+                      triggerHaptic(15)
+                      setActiveBottomSheet(null)
+                    }}
+                    style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                      <span style={{ fontWeight: 600 }}>{opt.label}</span>
+                      {uiLevel === opt.id && <Check size={16} />}
+                    </span>
+                    <span style={{ fontSize: '12px', color: 'var(--muted)' }}>{opt.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
-      )}
+      </ModalDialog>
     </>
   )
 }
@@ -1906,16 +1914,6 @@ function AdminPanelDesktop() {
   useLayoutEffect(() => {
     if (settingsScrollRef.current) settingsScrollRef.current.scrollTop = 0
   }, [tab])
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !editingModelId) {
-        closeSettings()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [closeSettings, editingModelId])
   // F5.2.5 — badge de alarme no menu "Assistente proativo" (admin): failed/total > 50 % em 24 h
   const [proactiveAlert, setProactiveAlert] = useState(false)
 
@@ -2551,8 +2549,15 @@ function AdminPanelDesktop() {
   )
 
   return (
-    <div className="settings-modal-overlay" onClick={() => closeSettings()}>
-      <div className="settings-modal-container" onClick={(e) => e.stopPropagation()}>
+    <ModalDialog
+      open={true}
+      onClose={closeSettings}
+      canClose={() => !editingModelId}
+      closedBy={editingModelId ? 'none' : 'any'}
+      className="nl-dialog-settings"
+      ariaLabel={t('settings.title')}
+    >
+      <div className="settings-modal-container">
         
         <aside className="settings-sidebar">
           <div className="settings-search-container">
@@ -3058,6 +3063,6 @@ function AdminPanelDesktop() {
           </div>
         </main>
       </div>
-    </div>
+    </ModalDialog>
   )
 }

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useId, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Sparkles, CheckCircle2, RefreshCw, Archive, Check, ArrowRight, Layers, ShieldCheck } from 'lucide-react'
 import type { DreamPreviewResponse } from '../api/client'
+import { ModalDialog } from './ui/ModalDialog'
 
 interface DreamPreviewModalProps {
   isOpen: boolean
@@ -24,8 +25,7 @@ export function DreamPreviewModal({
 }: DreamPreviewModalProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<TabType>('merge')
-
-  if (!isOpen) return null
+  const titleId = useId()
 
   const operations = preview?.operations || []
   const merges = operations.filter((op) => op.action === 'merge')
@@ -44,28 +44,23 @@ export function DreamPreviewModal({
       : 0
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.6)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 10000,
-        padding: '20px',
-        backdropFilter: 'blur(3px)',
-      }}
+    <ModalDialog
+      open={isOpen}
+      onClose={onClose}
+      canClose={() => !applying}
+      closedBy={applying ? 'none' : 'any'}
+      className="nl-dialog-card nl-dialog-blur3"
+      style={{ '--nl-dialog-w': '740px' } as CSSProperties}
+      ariaLabelledBy={titleId}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
         style={{
           background: 'var(--canvas)',
           borderRadius: '16px',
           width: '100%',
           maxWidth: '740px',
-          maxHeight: '88vh',
+          maxHeight: 'min(88dvh, calc(100dvh - 32px))',
+          minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 24px 64px rgba(0,0,0,0.35)',
@@ -100,7 +95,7 @@ export function DreamPreviewModal({
               <Sparkles size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)' }}>
+              <h3 id={titleId} style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: 'var(--ink)' }}>
                 {t('memory.dreamPreviewTitle')}
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: '12px', color: 'var(--muted)' }}>
@@ -562,6 +557,6 @@ export function DreamPreviewModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   )
 }

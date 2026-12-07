@@ -5196,6 +5196,191 @@ html[data-theme="light"] .composer-tool-switch {
   transform: translateX(16px);
 }
 
+/* ── Native <dialog> Modal Foundation (T-09) ──────────────── */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.nl-dialog {
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  overflow: visible;
+}
+
+dialog.nl-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.nl-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+html[data-theme="light"] dialog.nl-dialog::backdrop {
+  background: rgba(20, 20, 19, 0.35);
+}
+
+dialog.nl-dialog-card {
+  width: min(var(--nl-dialog-w, 480px), calc(100vw - 32px));
+}
+
+dialog.nl-dialog-blur3::backdrop {
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+dialog.nl-dialog-blur4::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+html[data-theme="light"] dialog.nl-dialog-blur4::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+
+dialog.nl-dialog-auto {
+  width: auto;
+  max-width: calc(100vw - 32px);
+}
+
+dialog.nl-dialog-settings {
+  width: auto;
+  max-width: 95vw;
+  max-height: 90vh;
+  max-height: 90dvh;
+}
+
+dialog.nl-dialog-settings::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+html[data-theme="light"] dialog.nl-dialog-settings::backdrop {
+  background: rgba(15, 23, 42, 0.25);
+}
+
+dialog.nl-dialog-claude::backdrop {
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="light"] dialog.nl-dialog-claude::backdrop {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+dialog.nl-dialog-sheet {
+  margin: auto auto 0 auto;
+  width: 100%;
+  max-width: var(--nl-sheet-max-w, 560px);
+  max-height: var(--nl-sheet-max-h, min(78dvh, 640px));
+}
+
+dialog.nl-dialog-sheet[open] {
+  justify-content: flex-end;
+}
+
+dialog.nl-dialog-sheet:has(.source-sheet) {
+  --nl-sheet-max-w: 100%;
+}
+
+dialog.nl-dialog-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+html[data-theme="light"] dialog.nl-dialog-sheet::backdrop {
+  background: rgba(20, 20, 19, 0.35);
+}
+
+dialog.nl-dialog-sheet .bottom-sheet-container {
+  position: static;
+  width: 100%;
+  max-height: 80vh;
+  max-height: 80dvh;
+}
+
+dialog.nl-dialog-drawer {
+  margin: 0 0 0 auto;
+  width: min(420px, 100vw);
+  height: 100vh;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
+}
+
+dialog.nl-dialog-drawer[open] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+dialog.nl-dialog-drawer::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="light"] dialog.nl-dialog-drawer::backdrop {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+dialog.nl-dialog-drawer .source-panel {
+  position: static;
+  width: 100%;
+  height: 100%;
+}
+
+dialog.nl-dialog-fullscreen {
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100vh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+dialog.nl-dialog-fullscreen[open] {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+dialog.nl-dialog-fullscreen::backdrop {
+  background: rgba(0, 0, 0, 0.86);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+html[data-theme="light"] dialog.nl-dialog-fullscreen::backdrop {
+  background: rgba(0, 0, 0, 0.86);
+}
+
+dialog.nl-dialog-fullscreen .image-viewer {
+  height: 100%;
+  background: rgba(0, 0, 0, 0.86);
+}
+
 /* ── Shared Bottom Sheet (nl-sheet) ──────────────────────── */
 .nl-sheet-overlay {
   position: fixed;
@@ -5214,6 +5399,7 @@ html[data-theme="light"] .composer-tool-switch {
   width: 100%;
   max-width: 560px;
   max-height: min(78vh, 640px);
+  max-height: min(78dvh, 640px);
   background: var(--surface-card);
   border-top: 1px solid var(--hairline);
   border-radius: 12px 12px 0 0;
@@ -8010,6 +8196,7 @@ html[data-theme="light"] .settings-modal-overlay {
   max-width: 95vw;
   height: 723px;
   max-height: 90vh;
+  max-height: 90dvh;
   background: var(--canvas);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
@@ -10601,6 +10788,7 @@ html[data-theme="dark"] .claude-btn-synthesize {
   max-width: 720px;
   width: 92vw;
   max-height: 88vh;
+  max-height: min(88dvh, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
 }
@@ -11435,8 +11623,9 @@ html[data-theme="light"] .custom-tooltip-trigger.tooltip-up::before {
   background: var(--surface-card);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
-  max-width: 90vw;
+  max-width: min(90vw, calc(100vw - 32px));
   max-height: 90vh;
+  max-height: min(90dvh, calc(100dvh - 32px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -11603,8 +11792,10 @@ html[data-theme="light"] .custom-tooltip-trigger.tooltip-up::before {
 /* Document Text Viewer Modal */
 .doc-preview-modal {
   width: 80vw;
-  max-width: 800px;
+  max-width: min(800px, calc(100vw - 32px));
   height: 80vh;
+  height: 80dvh;
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--surface-card);
@@ -12425,6 +12616,7 @@ button.settings-card-section.settings-card-btn:active:not(:disabled) {
   .cockpit-submenu-flyout,
   .nl-sheet-overlay,
   .nl-sheet,
+  dialog.nl-dialog::backdrop,
   .enhance-btn.loading .spin,
   .input-card.enhance-flash,
   .fusion-icon-spin,
@@ -12462,6 +12654,7 @@ button.settings-card-section.settings-card-btn:active:not(:disabled) {
   .cockpit-submenu-flyout,
   .nl-sheet-overlay,
   .nl-sheet,
+  dialog.nl-dialog::backdrop,
   .artifact-exec-console,
   .login-card,
   .settings-modal-overlay,
@@ -13572,6 +13765,21 @@ html[data-theme="light"] .model-option-provider-tag {
   width: calc(100% - 48px);
   pointer-events: none;
 }
+.toast-stack[popover] {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  inset: auto;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  right: 24px;
+  height: auto;
+  overflow: visible;
+}
+.toast-stack[popover]::backdrop {
+  display: none;
+}
 .toast-stack .toast-container {
   position: static;
   width: 100%;
@@ -13624,7 +13832,8 @@ html[data-theme="light"] .model-option-provider-tag {
   color: var(--proactive-accent);
 }
 @media (max-width: 768px) {
-  .toast-stack {
+  .toast-stack,
+  .toast-stack[popover] {
     left: 50%;
     right: auto;
     bottom: calc(88px + env(safe-area-inset-bottom, 0px));

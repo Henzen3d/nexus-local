@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { Download, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { ModalDialog } from './ui/ModalDialog'
 
 type View = { scale: number; tx: number; ty: number }
 
@@ -35,10 +35,12 @@ export function ImageLightbox({
   src,
   alt,
   onClose,
+  open = true,
 }: {
   src: string
   alt: string
   onClose: () => void
+  open?: boolean
 }) {
   const { t } = useTranslation()
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 })
@@ -58,19 +60,7 @@ export function ImageLightbox({
   }
 
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    const previous = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = previous
-    }
-  }, [onClose])
-
-  useEffect(() => {
+    if (!open) return
     const stage = stageRef.current
     if (!stage) return
 
@@ -156,11 +146,17 @@ export function ImageLightbox({
       stage.removeEventListener('touchend', onTouchEnd)
       stage.removeEventListener('touchcancel', onTouchEnd)
     }
-  }, [])
+  }, [open])
 
-  return createPortal(
-    <div className="image-viewer-overlay" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="image-viewer" onClick={(event) => event.stopPropagation()}>
+  return (
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      closedBy="any"
+      className="nl-dialog-fullscreen"
+      ariaLabel={alt}
+    >
+      <div className="image-viewer">
         <div className="image-viewer-bar">
           <span className="image-viewer-title">{alt}</span>
           <div className="image-viewer-actions">
@@ -218,8 +214,7 @@ export function ImageLightbox({
           />
         </div>
       </div>
-    </div>,
-    document.body,
+    </ModalDialog>
   )
 }
 

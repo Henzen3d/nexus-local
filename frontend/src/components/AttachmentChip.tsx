@@ -1,9 +1,10 @@
 import { FileText, Image, FileCode, X, Download, FolderPlus, Check } from 'lucide-react'
 import type { Attachment } from '../types'
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api/client'
 import { useStore } from '../store/useStore'
+import { ModalDialog } from './ui/ModalDialog'
 
 interface Props {
   attachment: Attachment
@@ -21,6 +22,8 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
   const [docPreviewOpen, setDocPreviewOpen] = useState(false)
   const [promoting, setPromoting] = useState(false)
   const [promoted, setPromoted] = useState(false)
+  const lightboxTitleId = useId()
+  const docTitleId = useId()
 
   const handlePromoteToProject = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -188,81 +191,89 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
       </div>
 
       {/* Lightbox para Imagens */}
-      {lightboxOpen && (
-        <div className="confirm-delete-modal-overlay" onClick={() => setLightboxOpen(false)}>
-          <div className="lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <div className="lightbox-header">
-              <span className="lightbox-title">{attachment.filename}</span>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="icon-btn custom-tooltip-trigger"
-                  onClick={handleDownload}
-                  data-tooltip={t('artifacts.downloadOriginal')}
-                  aria-label={t('library.download', { defaultValue: 'Baixar' })}
-                >
-                  <Download size={16} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn custom-tooltip-trigger"
-                  onClick={() => setLightboxOpen(false)}
-                  data-tooltip={t('common.close')}
-                  aria-label={t('common.close')}
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-            <div className="lightbox-body">
-              <img src={fileUrl} alt={attachment.filename} className="lightbox-img" />
+      <ModalDialog
+        open={lightboxOpen}
+        onClose={() => setLightboxOpen(false)}
+        closedBy="any"
+        className="nl-dialog-auto"
+        ariaLabelledBy={lightboxTitleId}
+      >
+        <div className="lightbox-card">
+          <div className="lightbox-header">
+            <span id={lightboxTitleId} className="lightbox-title">{attachment.filename}</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="icon-btn custom-tooltip-trigger"
+                onClick={handleDownload}
+                data-tooltip={t('artifacts.downloadOriginal')}
+                aria-label={t('library.download', { defaultValue: 'Baixar' })}
+              >
+                <Download size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn custom-tooltip-trigger"
+                onClick={() => setLightboxOpen(false)}
+                data-tooltip={t('common.close')}
+                aria-label={t('common.close')}
+              >
+                <X size={16} />
+              </button>
             </div>
           </div>
+          <div className="lightbox-body">
+            <img src={fileUrl} alt={attachment.filename} className="lightbox-img" />
+          </div>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Modal de visualização de texto para Documentos */}
-      {docPreviewOpen && (
-        <div className="confirm-delete-modal-overlay" onClick={() => setDocPreviewOpen(false)}>
-          <div className="confirm-delete-modal-card doc-preview-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-4 pb-2 border-b border-hairline">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
-                <FileText size={18} className="text-orange-500" />
-                {attachment.filename}
-              </h3>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  className="icon-btn custom-tooltip-trigger"
-                  onClick={handleDownload}
-                  data-tooltip={t('artifacts.download')}
-                  aria-label={t('library.download', { defaultValue: 'Baixar' })}
-                >
-                  <Download size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn custom-tooltip-trigger"
-                  onClick={() => setDocPreviewOpen(false)}
-                  data-tooltip={t('common.close')}
-                  aria-label={t('common.close')}
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            </div>
-            <div className="doc-preview-content">
-              {attachment.extracted_text ? (
-                <pre>{attachment.extracted_text}</pre>
-              ) : (
-                <div className="doc-preview-loading">
-                  {t('chat.loadingDocContent')}
-                </div>
-              )}
+      <ModalDialog
+        open={docPreviewOpen}
+        onClose={() => setDocPreviewOpen(false)}
+        closedBy="any"
+        className="nl-dialog-auto"
+        ariaLabelledBy={docTitleId}
+      >
+        <div className="confirm-delete-modal-card doc-preview-modal">
+          <div className="flex justify-between items-center mb-4 pb-2 border-b border-hairline">
+            <h3 id={docTitleId} className="text-lg font-semibold flex items-center gap-2">
+              <FileText size={18} className="text-orange-500" />
+              {attachment.filename}
+            </h3>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="icon-btn custom-tooltip-trigger"
+                onClick={handleDownload}
+                data-tooltip={t('artifacts.download')}
+                aria-label={t('library.download', { defaultValue: 'Baixar' })}
+              >
+                <Download size={14} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn custom-tooltip-trigger"
+                onClick={() => setDocPreviewOpen(false)}
+                data-tooltip={t('common.close')}
+                aria-label={t('common.close')}
+              >
+                <X size={14} />
+              </button>
             </div>
           </div>
+          <div className="doc-preview-content">
+            {attachment.extracted_text ? (
+              <pre>{attachment.extracted_text}</pre>
+            ) : (
+              <div className="doc-preview-loading">
+                {t('chat.loadingDocContent')}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </ModalDialog>
     </>
   )
 }

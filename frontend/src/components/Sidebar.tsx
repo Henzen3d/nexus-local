@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
+import { useState, useEffect, useId, useRef, useCallback, useLayoutEffect, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {
   MessageSquare, Trash2, Pencil, Check, X, ChevronRight,
@@ -11,6 +11,7 @@ import { api } from '../api/client'
 import type { Artifact, Conversation, Project } from '../types'
 import { InstallPWAButton } from './InstallPWAButton'
 import { Button } from './ui/Button'
+import { ModalDialog } from './ui/ModalDialog'
 import { NexusLogoIcon } from './NexusLogoIcon'
 import { useHaptic } from '../hooks/useHaptic'
 import { MOBILE_BREAKPOINT, useIsMobile } from '../hooks/useIsMobile'
@@ -74,6 +75,7 @@ export function Sidebar() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [searchOpen, setSearchOpen] = useState(false)
   const [sidebarSearch, setSidebarSearch] = useState('')
+  const deleteTitleId = useId()
   const menuRef = useRef<HTMLDivElement | null>(null)
   const flyoutRef = useRef<HTMLDivElement | null>(null)
   const projectBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -1009,28 +1011,40 @@ export function Sidebar() {
       </div>
 
       {/* Modal de confirmação de exclusão */}
-      {confirmDeleteId && (
-        <div className="confirm-delete-modal-overlay" onClick={() => setConfirmDeleteId(null)}>
-          <div className="confirm-delete-modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3>{t('sidebar.deleteTitle')}</h3>
-            <p>{t('sidebar.deleteBody')}</p>
-            <div className="confirm-delete-modal-actions">
-              <button className="confirm-delete-btn cancel" onClick={() => setConfirmDeleteId(null)}>
-                {t('common.cancel')}
-              </button>
-              <button
-                className="confirm-delete-btn delete"
-                onClick={async () => {
-                  await deleteConversation(confirmDeleteId)
-                  setConfirmDeleteId(null)
-                }}
-              >
-                {t('sidebar.delete')}
-              </button>
-            </div>
+      <ModalDialog
+        open={Boolean(confirmDeleteId)}
+        onClose={() => setConfirmDeleteId(null)}
+        closedBy="any"
+        className="nl-dialog-card"
+        style={{ '--nl-dialog-w': '400px' } as CSSProperties}
+        ariaLabelledBy={deleteTitleId}
+      >
+        <div className="confirm-delete-modal-card">
+          <h3 id={deleteTitleId}>{t('sidebar.deleteTitle')}</h3>
+          <p>{t('sidebar.deleteBody')}</p>
+          <div className="confirm-delete-modal-actions">
+            <button
+              type="button"
+              autoFocus
+              className="confirm-delete-btn cancel"
+              onClick={() => setConfirmDeleteId(null)}
+            >
+              {t('common.cancel')}
+            </button>
+            <button
+              type="button"
+              className="confirm-delete-btn delete"
+              onClick={async () => {
+                if (!confirmDeleteId) return
+                await deleteConversation(confirmDeleteId)
+                setConfirmDeleteId(null)
+              }}
+            >
+              {t('sidebar.delete')}
+            </button>
           </div>
         </div>
-      )}
+      </ModalDialog>
     </aside>
   )
 }

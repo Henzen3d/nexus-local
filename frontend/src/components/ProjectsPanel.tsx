@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react'
 import {
   Archive,
   ArrowLeft,
@@ -29,6 +29,7 @@ import { api } from '../api/client'
 import { ModelSelector } from './ModelSelector'
 import { SimpleModeSelector } from './SimpleModeSelector'
 import { PlusActionMenu } from './PlusActionMenu'
+import { ModalDialog } from './ui/ModalDialog'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { differenceInLocalDays, parseUtc } from '../lib/dates'
 import { isImeComposing } from '../lib/ime'
@@ -307,6 +308,7 @@ function NewProjectModal({
 }) {
   const { t } = useTranslation()
   const { showToast } = useStore()
+  const titleId = useId()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
@@ -317,8 +319,6 @@ function NewProjectModal({
       setDescription('')
     }
   }, [open])
-
-  if (!open) return null
 
   const submit = async () => {
     if (!name.trim()) return
@@ -337,10 +337,18 @@ function NewProjectModal({
   }
 
   return (
-    <div className="claude-modal-overlay" onClick={onClose}>
-      <div className="claude-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+    <ModalDialog
+      open={open}
+      onClose={onClose}
+      canClose={() => !saving}
+      closedBy={saving ? 'none' : 'any'}
+      className="nl-dialog-card nl-dialog-claude"
+      style={{ '--nl-dialog-w': '440px' } as CSSProperties}
+      ariaLabelledBy={titleId}
+    >
+      <div className="claude-modal">
         <div className="claude-modal-header">
-          <h2>{t('projects.new', { defaultValue: 'Novo projeto' })}</h2>
+          <h2 id={titleId}>{t('projects.new', { defaultValue: 'Novo projeto' })}</h2>
           <button type="button" className="claude-icon-btn" onClick={onClose} aria-label={t('common.close')}>
             <X size={18} />
           </button>
@@ -379,7 +387,7 @@ function NewProjectModal({
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   )
 }
 
@@ -426,6 +434,8 @@ function ProjectDetailPage({
   const [descDraft, setDescDraft] = useState('')
 
   const [memoryModalOpen, setMemoryModalOpen] = useState(false)
+  const memoryTitleId = useId()
+  const fileTitleId = useId()
   const [memoryDraft, setMemoryDraft] = useState('')
   const [synthesizing, setSynthesizing] = useState(false)
 
@@ -1500,12 +1510,17 @@ function ProjectDetailPage({
       </div>
 
       {/* Modal / Drawer "Ver memória" */}
-      {memoryModalOpen && (
-        <div className="claude-modal-overlay" onClick={() => setMemoryModalOpen(false)}>
-          <div className="claude-modal claude-memory-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <div className="claude-modal-header">
-              <div className="claude-modal-title-row">
-                <h2>{t('projects.projectMemoryTitle', { defaultValue: 'Memória do Projeto' })}</h2>
+      <ModalDialog
+        open={memoryModalOpen}
+        onClose={() => setMemoryModalOpen(false)}
+        className="nl-dialog-card nl-dialog-claude"
+        style={{ '--nl-dialog-w': '580px' } as CSSProperties}
+        ariaLabelledBy={memoryTitleId}
+      >
+        <div className="claude-modal claude-memory-modal">
+          <div className="claude-modal-header">
+            <div className="claude-modal-title-row">
+              <h2 id={memoryTitleId}>{t('projects.projectMemoryTitle', { defaultValue: 'Memória do Projeto' })}</h2>
                 <span className="claude-scope-badge">
                   <Lock size={11} strokeWidth={2} />
                   {project.memory?.scope_badge || t('projects.onlyYou', { defaultValue: 'Apenas você' })}
@@ -1563,12 +1578,18 @@ function ProjectDetailPage({
                 </button>
               </div>
             </div>
-          </div>
         </div>
-      )}
+      </ModalDialog>
 
       {/* Modal de Visualização e Inspeção de Arquivo Anexado */}
-      {selectedFile && (() => {
+      <ModalDialog
+        open={Boolean(selectedFile)}
+        onClose={() => setSelectedFile(null)}
+        className="nl-dialog-card nl-dialog-claude"
+        style={{ '--nl-dialog-w': '720px' } as CSSProperties}
+        ariaLabelledBy={fileTitleId}
+      >
+        {selectedFile && (() => {
         const activeFile = selectedFileDetails || selectedFile
         const isReady = activeFile.index_status === 'ready' || activeFile.index_status === 'indexed'
         const isError = activeFile.index_status === 'error'
@@ -1581,17 +1602,11 @@ function ProjectDetailPage({
             ? t('projects.searchLexicalOnly', { defaultValue: 'Busca por texto (sem vetores)' })
             : t('projects.searchUnavailable', { defaultValue: 'Busca indisponível' })
         return (
-        <div className="claude-modal-overlay" onClick={() => setSelectedFile(null)}>
-          <div
-            className="claude-modal claude-file-modal"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-          >
+          <div className="claude-modal claude-file-modal">
             <div className="claude-file-modal-header">
               <div className="claude-file-modal-title-wrap">
                 <span className="context-ext-badge">{getExtensionBadge(activeFile.filename)}</span>
-                <h3 className="claude-file-modal-title" title={activeFile.filename}>
+                <h3 id={fileTitleId} className="claude-file-modal-title" title={activeFile.filename}>
                   {activeFile.filename}
                 </h3>
                 {(activeFile.version_number ?? 1) > 1 && (
@@ -1776,9 +1791,9 @@ function ProjectDetailPage({
               </button>
             </div>
           </div>
-        </div>
         )
       })()}
+      </ModalDialog>
     </div>
   )
 }
