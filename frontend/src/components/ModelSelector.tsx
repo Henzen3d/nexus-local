@@ -162,7 +162,7 @@ export function ModelSelector({ compact = false, className = '' }: ModelSelector
 
   // Ordenação dos modelos
   const sortedModels = useMemo(() => {
-    return [...filteredModels].sort((a, b) => {
+    return filteredModels.toSorted((a, b) => {
       if (modelSortMode === 'ranking') {
         const scoreA = a.nexuslocal_score ?? -1
         const scoreB = b.nexuslocal_score ?? -1
