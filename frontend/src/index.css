@@ -234,15 +234,19 @@ button {
               opacity var(--motion-fast) var(--ease-standard),
               background var(--motion-fast) var(--ease-standard);
 }
+/* Contorno de foco só em controles de ação (link/botão); campos de
+   texto usam o estado de borda (:focus) como indicador — sem anel azul. */
 button:focus-visible,
 a:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
 [role="button"]:focus-visible,
 [tabindex="0"]:focus-visible {
   outline: 2px solid var(--selection);
   outline-offset: 2px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
 }
 button:active:not(:disabled) {
   transform: scale(0.97);
@@ -381,8 +385,7 @@ a { color: var(--primary); text-decoration: none; }
   border: 1px solid var(--hairline);
 }
 .sidebar-search-row:focus-within {
-  outline: 2px solid var(--selection);
-  outline-offset: 1px;
+  border-color: var(--primary);
 }
 .sidebar-search-row svg {
   color: var(--on-dark-soft);
@@ -597,7 +600,6 @@ html[data-theme="light"] .new-chat-btn-icon {
   outline: none;
 }
 .conv-edit input:focus { border-color: var(--primary); }
-.conv-edit input:focus-visible { outline: 2px solid var(--selection); outline-offset: 1px; }
 .conv-edit button { padding: 4px; border-radius: 4px; color: var(--on-dark-soft); }
 
 .empty-state {
@@ -973,10 +975,6 @@ html[data-theme="light"] .new-chat-btn-icon {
 }
 .chat-header-menu-project-input:focus {
   border-color: var(--primary);
-}
-.chat-header-menu-project-input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 .support-btn {
@@ -3357,10 +3355,6 @@ html[data-theme="dark"] .tok-tag { color: #fdba74; }
   box-shadow: var(--shadow-soft);
   border-color: var(--input-border, var(--hairline));
 }
-.input-card:has(textarea:focus-visible) {
-  outline: 2px solid var(--selection);
-  outline-offset: 1px;
-}
 html[data-theme="dark"] .input-card {
   border: 1px solid var(--input-border, #575653);
   box-shadow: none;
@@ -4552,8 +4546,7 @@ html[data-theme="light"] .cockpit-submenu-item:hover {
 }
 
 .cockpit-search-box:focus-within {
-  outline: 2px solid var(--selection);
-  outline-offset: 1px;
+  border-color: var(--primary);
 }
 
 html[data-theme="light"] .cockpit-search-box {
@@ -5815,7 +5808,6 @@ html[data-theme="light"] .nl-sheet-overlay {
   transition: border-color 0.15s;
 }
 .key-input-row input:focus { border-color: var(--primary); }
-.key-input-row input:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .key-hint { margin-top: 8px; font-size: 12px; color: var(--muted-soft); }
 
 /* Buttons in admin */
@@ -5952,7 +5944,6 @@ html[data-theme="dark"] .toggle-btn.on {
   transition: box-shadow 0.15s;
 }
 .model-chip-ctx-input:focus { box-shadow: 0 0 0 2px rgba(204,120,92,0.15); }
-.model-chip-ctx-input:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .model-chip-ctx-input::-webkit-inner-spin-button,
 .model-chip-ctx-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 
@@ -6014,7 +6005,6 @@ html[data-theme="dark"] .toggle-btn.on {
 .slider-value { font-family: var(--font-mono); font-size: 13.5px; font-weight: 600; color: var(--primary); }
 .slider-desc  { font-size: 11.5px; color: var(--muted-soft); line-height: 1.4; }
 .slider-row input[type="range"] { -webkit-appearance: none; width: 100%; height: 5px; background: var(--canvas); border-radius: 3px; outline: none; }
-.slider-row input[type="range"]:focus-visible { outline: 2px solid var(--selection); outline-offset: 4px; }
 .slider-row input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--primary); cursor: pointer; transition: transform 0.1s; }
 .slider-row input[type="range"]::-webkit-slider-thumb:hover { transform: scale(1.2); }
 .slider-row input[type="range"]:disabled::-webkit-slider-thumb { background: var(--muted); cursor: not-allowed; transform: none; }
@@ -6122,8 +6112,6 @@ html[data-theme="dark"] .toggle-btn.on {
 }
 .enhancer-field select:focus,
 .enhancer-field textarea:focus { border-color: var(--accent); }
-.enhancer-field select:focus-visible,
-.enhancer-field textarea:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .enhancer-field select:disabled,
 .enhancer-field textarea:disabled { opacity: 0.4; cursor: not-allowed; }
 .enhancer-field textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
@@ -6416,7 +6404,6 @@ html[data-theme="dark"] .toggle-btn.on {
   outline: none;
 }
 .fusion-line-fields select:focus { border-color: var(--accent); }
-.fusion-line-fields select:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .fusion-line-fields select:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .fusion-add-btn {
@@ -6457,8 +6444,6 @@ html[data-theme="dark"] .toggle-btn.on {
 }
 .fusion-field select:focus,
 .fusion-field textarea:focus { border-color: var(--accent); }
-.fusion-field select:focus-visible,
-.fusion-field textarea:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .fusion-field select:disabled,
 .fusion-field textarea:disabled { opacity: 0.4; cursor: not-allowed; }
 .fusion-field textarea { resize: vertical; min-height: 80px; line-height: 1.5; }
@@ -7041,10 +7026,6 @@ html[data-theme="dark"] .toggle-btn.on {
 
 .artifact-edit-input:focus {
   border-color: var(--primary);
-}
-.artifact-edit-input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 .artifact-edit-send {
@@ -7947,10 +7928,6 @@ html[data-theme="light"] .sidebar[data-open="false"] .new-chat-btn {
   border-color: var(--primary);
   box-shadow: 0 0 0 2px rgba(204, 120, 92, 0.15);
 }
-.login-input-wrapper input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 
 .login-submit-btn {
   display: flex;
@@ -8273,10 +8250,6 @@ html[data-theme="light"] .settings-modal-overlay {
 
 .settings-search-input:focus {
   border-color: var(--primary);
-}
-.settings-search-input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 .settings-menu-group {
@@ -9070,10 +9043,6 @@ html[data-theme="light"] .settings-modal-overlay {
 .search-input-field:focus {
   border-color: var(--primary);
 }
-.search-input-field:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 
 .clear-search-btn {
   position: absolute;
@@ -9577,10 +9546,6 @@ html[data-theme="light"] .placeholder-wireframe {
   cursor: pointer;
   outline: none;
 }
-.claude-sort-pill:has(select:focus-visible) {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 .claude-sort-chevron {
   position: absolute;
   right: 10px;
@@ -9801,10 +9766,6 @@ html[data-theme="dark"] .claude-project-card:hover {
 .claude-field input:focus {
   border-color: color-mix(in srgb, var(--ink) 28%, var(--border));
 }
-.claude-field input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 .claude-modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -9954,10 +9915,6 @@ html[data-theme="dark"] .claude-project-card:hover {
 }
 .claude-desc-edit-form input:focus {
   border-color: color-mix(in srgb, var(--ink) 30%, var(--border));
-}
-.claude-desc-edit-form input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 .claude-desc-edit-btns {
   display: flex;
@@ -10400,10 +10357,6 @@ html[data-theme="dark"] .claude-project-card:hover {
 .claude-side-edit textarea:focus {
   border-color: color-mix(in srgb, var(--ink) 30%, var(--border));
 }
-.claude-side-edit textarea:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 .claude-side-edit-actions {
   display: flex;
   justify-content: flex-end;
@@ -10744,10 +10697,6 @@ html[data-theme="dark"] .claude-project-card:hover {
 }
 .claude-memory-editor textarea:focus {
   border-color: color-mix(in srgb, var(--ink) 30%, var(--border));
-}
-.claude-memory-editor textarea:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 .claude-memory-modal-footer {
   display: flex;
@@ -12438,10 +12387,6 @@ button.settings-card-section.settings-card-btn:active:not(:disabled) {
   color: var(--ink);
   font-size: 14.5px;
   outline: none;
-}
-.mobile-modal-input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -14375,7 +14320,6 @@ html[data-theme="light"] .model-option-provider-tag {
   transition: border-color 0.15s;
 }
 .proactive-admin-input:focus { border-color: var(--accent); }
-.proactive-admin-input:focus-visible { outline: 2px solid var(--selection); outline-offset: 2px; }
 .proactive-admin-error {
   display: flex;
   align-items: center;
@@ -14736,12 +14680,6 @@ html[data-theme="light"] .model-option-provider-tag {
 
 .nexus-ui-action:focus-visible,
 .nexus-ui-button:focus-visible,
-.nexus-ui-input:focus-visible,
-.nexus-ui-select:focus-visible,
-.nexus-ui-range:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
 
 .nexus-ui-action:disabled {
   opacity: 0.5;
@@ -16696,10 +16634,6 @@ html[data-theme="light"] .model-option-provider-tag {
   outline: none;
   border-color: var(--proactive-accent);
 }
-.hub-search-box input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 
 .hub-search-box .search-icon {
   position: absolute;
@@ -16990,10 +16924,6 @@ html[data-theme="light"] .model-option-provider-tag {
 .investigate-form textarea:focus {
   outline: none;
   border-color: var(--proactive-accent);
-}
-.investigate-form textarea:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 .category-chips {
@@ -18470,10 +18400,6 @@ html[data-theme="light"] .model-option-provider-tag {
   font-size: 12.5px;
   outline: none;
 }
-.catalog-select:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
-}
 
 .sync-btn {
   display: inline-flex;
@@ -18721,10 +18647,6 @@ html[data-theme="light"] .model-option-provider-tag {
   font-size: 13px;
   font-family: var(--font-mono);
   outline: none;
-}
-.config-number-input:focus-visible {
-  outline: 2px solid var(--selection);
-  outline-offset: 2px;
 }
 
 .config-actions {
@@ -19108,11 +19030,6 @@ html[data-theme="light"] .model-option-provider-tag {
 }
 
 .logs-monitoring-panel .logs-controls button:focus-visible,
-.logs-monitoring-panel .logs-controls select:focus-visible,
-.logs-monitoring-panel .logs-controls .auto-refresh-label input:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
 
 .logs-monitoring-panel .logs-controls .auto-refresh-label {
   display: inline-flex;
