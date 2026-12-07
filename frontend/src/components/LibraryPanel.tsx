@@ -430,7 +430,7 @@ export function LibraryPanel() {
                       <tr key={item.id} onClick={() => isImage ? setLightboxItem(item) : handleOpenConversation(item.conversation_id)}>
                         <td style={{ width: '48px' }}>
                           {isImage ? (
-                            <img src={imgUrl} alt={item.filename} className="library-table-thumb" />
+                            <img src={imgUrl} alt={item.filename} className="library-table-thumb" loading="lazy" decoding="async" />
                           ) : (
                             <div className="library-table-doc-thumb">
                               <FileText size={18} />

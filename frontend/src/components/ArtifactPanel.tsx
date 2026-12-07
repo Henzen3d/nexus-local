@@ -236,7 +236,7 @@ function buildPythonSandbox(userCode: string): string {
     async function main() {
       try {
         let pyodide = await loadPyodide();
-        output.innerHTML = "";
+        output.replaceChildren();
         appendLog("Pyodide carregado. Executando script Python...", "info");
         pyodide.setStdout({ batched: (msg) => appendLog(msg, 'log') });
         pyodide.setStderr({ batched: (msg) => appendLog(msg, 'error') });
@@ -826,7 +826,7 @@ export function ArtifactPanel() {
             {normalizedType === 'svg' && (
               <div className="artifact-svg-content">
                 <img 
-                  src={"data:image/svg+xml;base64," + btoa(unescape(encodeURIComponent(cleanContent)))} 
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanContent)}`} 
                   alt={activeArtifact.title} 
                 />
               </div>

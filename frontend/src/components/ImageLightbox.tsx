@@ -240,7 +240,7 @@ export function GeneratedImage({ fileUrl, filename }: { fileUrl: string; filenam
             setOpen(true)
           }}
         >
-          <img src={fileUrl} alt={filename} />
+          <img src={fileUrl} alt={filename} loading="lazy" decoding="async" />
         </button>
         <div className="generated-image-foot">
           <span>{filename}</span>

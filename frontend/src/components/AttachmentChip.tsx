@@ -89,6 +89,8 @@ export function AttachmentChip({ attachment, readonly = false, onRemove, project
             src={thumbnailUrl || fileUrl} 
             alt={attachment.filename} 
             className="attachment-chip-thumb" 
+            loading="lazy"
+            decoding="async"
             onError={(e) => {
               // Fallback to paperclip on load error
               e.currentTarget.style.display = 'none'

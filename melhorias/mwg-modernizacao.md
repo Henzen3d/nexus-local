@@ -125,14 +125,15 @@
 ### `T-05` — Limpeza de Web APIs legadas (`unescape()` e `innerHTML = ""`) e Prioridade de Imagens
 - **Achados:** `MWG-M07`, `MWG-M08`.
 - **Checklist:**
-  - [ ] Ler guias `js` e `optimize-image-priority`.
-  - [ ] Em `ArtifactPanel.tsx:827`, substituir `btoa(unescape(encodeURIComponent(cleanContent)))` por encoding UTF-8 seguro sem `unescape()`.
-  - [ ] Em `ArtifactPanel.tsx:238`, substituir `output.innerHTML = ""` por `output.replaceChildren()`.
-  - [ ] Adicionar `loading="lazy"` e `decoding="async"` em `LibraryPanel.tsx:433`, `AttachmentChip.tsx:88`, `SourceShelf.tsx:21` e `ImageLightbox.tsx:243` (em cards de imagem gerada abaixo da dobra, mantendo sem `loading="lazy"` no modal lightbox aberto sob demanda).
+  - [x] Ler guias `js` e `optimize-image-priority`.
+  - [x] Em `ArtifactPanel.tsx:827`, substituir `btoa(unescape(encodeURIComponent(cleanContent)))` por encoding UTF-8 seguro sem `unescape()` (`data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanContent)}`).
+  - [x] Em `ArtifactPanel.tsx:238`, substituir `output.innerHTML = ""` por `output.replaceChildren()`.
+  - [x] Adicionar `loading="lazy"` e `decoding="async"` em `LibraryPanel.tsx:433`, `AttachmentChip.tsx:88`, `SourceShelf.tsx:21` e `ImageLightbox.tsx:243` (em cards de imagem gerada abaixo da dobra, mantendo sem `loading="lazy"` no modal lightbox aberto sob demanda).
 - **Arquivos tocados:** `frontend/src/components/ArtifactPanel.tsx`, `frontend/src/components/LibraryPanel.tsx`, `frontend/src/components/AttachmentChip.tsx`, `frontend/src/components/SourceShelf.tsx`, `frontend/src/components/ImageLightbox.tsx`.
 - **Critério de aceite:** Nenhuma ocorrência de `unescape(`; preview SVG com acentos/emojis renderiza normalmente; Pyodide limpa o console antes da execução; imagens fora da dobra carregam sob demanda.
 - **Como testar:** `npm run build`, `npm test`, teste manual de artefato SVG com caracteres UTF-8 e execução Pyodide.
 - **Como reverter:** `git revert <commit-T-05>`.
+- **Resultado da verificação:** `rg "unescape\(" frontend/src`: 0 ocorrências; `legacy-scan --json` em `ArtifactPanel.tsx`, `LibraryPanel.tsx`, `AttachmentChip.tsx`, `SourceShelf.tsx` e `ImageLightbox.tsx`: `totalFindings: 0` em todos os 5 arquivos; `npm run build` (`prebuild` + `tsc && vite build`): PASS (0 erros TS); `npm test`: 222/222 PASS (200 unitários incluindo `artifactAndUiResilience.test.ts` + 22 UI); `npm run check:i18n:all`: PASS (1540 chaves em 8 locales, 0 faltando). Smoke test manual interativo de SVG UTF-8 e execução Pyodide em navegador não executado nesta sessão (fluxo verificado estruturalmente).
 
 ### `T-06` — Helper Unificado de Cópia (`copy-button`)
 - **Achados:** `MWG-M06` *(Decisão #5 Opção A aprovada — fallback `execCommand` isolado para HTTP LAN)*.
