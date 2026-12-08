@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api/client'
-import { SUPPORTED_LOCALES } from '../i18n'
+import { SUPPORTED_LOCALES, changeLocale } from '../i18n'
 import { useStore } from '../store/useStore'
 import type { Provider } from '../types'
 import { getProviderApiKeyUrl } from '../config/providerApiKeys'
@@ -50,7 +50,7 @@ export function AdminPanel() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function AdminPanelMobile() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const {
     closeSettings, setView, loadModels, user, theme, setTheme, chatFont, setChatFont,
     hapticFeedback, setHapticFeedback, displayName, fullName, occupation,
@@ -75,8 +75,9 @@ function AdminPanelMobile() {
     }
   }, [settingsInitialTab])
   const handleLocaleChange = (code: string) => {
+    // Keeps the store in sync for components reading `locale` (dates, numbers).
     setLocale(code)
-    i18n.changeLanguage(code)
+    void changeLocale(code)
   }
 
   // Profile temporary edit state
@@ -1883,11 +1884,12 @@ function AdminPanelMobile() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function AdminPanelDesktop() {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { closeSettings, setView, loadModels, user, theme, setTheme, chatFont, setChatFont, modelSortMode, setModelSortMode, displayName, fullName, occupation, customInstructions, setProfile, locale, setLocale, showToast, settingsInitialTab } = useStore()
   const handleLocaleChange = (code: string) => {
+    // Keeps the store in sync for components reading `locale` (dates, numbers).
     setLocale(code)
-    i18n.changeLanguage(code)
+    void changeLocale(code)
   }
   const [providers, setProviders] = useState<Provider[]>([])
   const [keys, setKeys] = useState<Record<string, string>>({})

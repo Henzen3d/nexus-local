@@ -1,7 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
-import './i18n'
+import { detectInitialLocale, ensureLocale } from './i18n'
 import App from './App'
 import './index.css'
 
@@ -21,8 +21,16 @@ if ('serviceWorker' in navigator) {
   })
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-)
+const root = ReactDOM.createRoot(document.getElementById('root')!)
+
+function render() {
+  root.render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>
+  )
+}
+
+// Non-default locales are lazy chunks. Resolve the saved/detected locale before
+// the first paint so the UI never flashes English first.
+void ensureLocale(detectInitialLocale()).then(render)

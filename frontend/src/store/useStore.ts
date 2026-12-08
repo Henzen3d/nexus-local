@@ -2191,7 +2191,7 @@ export const useStore = create<AppState>((set, get) => {
     set({ chatFont })
   },
   setLocale: (locale) => {
-    localStorage.setItem('nexuslocal_locale', locale)
+    // Persistence is handled by `i18n.changeLocale` (single write path).
     set({ locale })
   },
   setModelSortMode: (modelSortMode) => {
