@@ -357,7 +357,17 @@
     "waitingResponse": "Warten...",
     "editPlaceholder": "Beschreiben Sie die gewünschten Änderungen...",
     "applyEdit": "Anwenden",
-    "selectModelFirst": "Richten Sie vor dem Anhängen einen Anbieter oder API-Schlüssel ein"
+    "selectModelFirst": "Richten Sie vor dem Anhängen einen Anbieter oder API-Schlüssel ein",
+    "title": "Artefakte",
+    "newArtifact": "Neues Artefakt",
+    "newChatConfirm": "Neuen Chat starten, um ein Artefakt anzufordern?",
+    "searchPlaceholder": "Artefakte suchen…",
+    "emptyTitle": "Noch keine Artefakte",
+    "emptySearch": "Keine Artefakte gefunden.",
+    "emptyHint": "Fordere ein Artefakt im Chat an — es erscheint hier.",
+    "edited": "Bearbeitet {{time}}",
+    "published": "Veröffentlicht",
+    "private": "Privat"
   },
   "pwa": {
     "installTitle": "NexusLocal als App installieren",

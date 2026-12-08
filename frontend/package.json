@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test src/lib/*.test.ts src/ui/*.test.ts src/ui/lib/*.test.ts && npm run test:ui",
     "check:i18n": "node scripts/check-i18n.mjs proactive",
-    "check:i18n:all": "node scripts/check-i18n.mjs",
+    "check:i18n:all": "node scripts/check-i18n.mjs --check-usage --warn-only",
     "test:ui": "node scripts/test-correction-ui.mjs"
   },
   "dependencies": {

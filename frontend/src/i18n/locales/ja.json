@@ -357,7 +357,17 @@
     "waitingResponse": "待機中...",
     "editPlaceholder": "変更内容を入力してください...",
     "applyEdit": "適用",
-    "selectModelFirst": "添付する前にプロバイダーまたはAPIキーを設定してください"
+    "selectModelFirst": "添付する前にプロバイダーまたはAPIキーを設定してください",
+    "title": "アーティファクト",
+    "newArtifact": "新しいアーティファクト",
+    "newChatConfirm": "アーティファクトを依頼する新しいチャットを開始しますか？",
+    "searchPlaceholder": "アーティファクトを検索…",
+    "emptyTitle": "アーティファクトはまだありません",
+    "emptySearch": "検索に一致するアーティファクトはありません。",
+    "emptyHint": "チャットでアーティファクトを依頼すると、ここに表示されます。",
+    "edited": "編集済み {{time}}",
+    "published": "公開",
+    "private": "非公開"
   },
   "pwa": {
     "installTitle": "NexusLocal をアプリとしてインストール",

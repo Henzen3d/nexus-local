@@ -357,7 +357,17 @@
     "waitingResponse": "대기 중...",
     "editPlaceholder": "변경할 내용을 입력하세요...",
     "applyEdit": "적용",
-    "selectModelFirst": "첨부하기 전에 공급자 또는 API 키를 설정하세요"
+    "selectModelFirst": "첨부하기 전에 공급자 또는 API 키를 설정하세요",
+    "title": "아티팩트",
+    "newArtifact": "새 아티팩트",
+    "newChatConfirm": "아티팩트를 요청할 새 채팅을 시작할까요?",
+    "searchPlaceholder": "아티팩트 검색…",
+    "emptyTitle": "아직 아티팩트가 없습니다",
+    "emptySearch": "검색과 일치하는 아티팩트가 없습니다.",
+    "emptyHint": "채팅에서 아티팩트를 요청하면 여기에 표시됩니다.",
+    "edited": "편집됨 {{time}}",
+    "published": "공개",
+    "private": "비공개"
   },
   "pwa": {
     "installTitle": "NexusLocal을 앱으로 설치",

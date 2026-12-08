@@ -383,7 +383,17 @@
     "waitingResponse": "Esperando...",
     "editPlaceholder": "Describe lo que deseas modificar...",
     "applyEdit": "Aplicar",
-    "selectModelFirst": "Configura un proveedor o clave API antes de adjuntar"
+    "selectModelFirst": "Configura un proveedor o clave API antes de adjuntar",
+    "title": "Artefactos",
+    "newArtifact": "Nuevo artefacto",
+    "newChatConfirm": "¿Crear un chat nuevo para pedir un artefacto?",
+    "searchPlaceholder": "Buscar artefactos…",
+    "emptyTitle": "Aún no hay artefactos",
+    "emptySearch": "Ningún artefacto coincide con la búsqueda.",
+    "emptyHint": "Pide un artefacto en el chat — aparecerá aquí.",
+    "edited": "Editado {{time}}",
+    "published": "Publicado",
+    "private": "Privado"
   },
   "pwa": {
     "installTitle": "Instalar NexusLocal como aplicación",

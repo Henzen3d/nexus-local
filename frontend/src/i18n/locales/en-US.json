@@ -383,7 +383,17 @@
     "waitingResponse": "Waiting...",
     "editPlaceholder": "Describe what you want to change...",
     "applyEdit": "Apply",
-    "selectModelFirst": "Configure a provider or API key before attaching"
+    "selectModelFirst": "Configure a provider or API key before attaching",
+    "title": "Artifacts",
+    "newArtifact": "New artifact",
+    "newChatConfirm": "Start a new chat to request an artifact?",
+    "searchPlaceholder": "Search artifacts…",
+    "emptyTitle": "No artifacts yet",
+    "emptySearch": "No artifacts match your search.",
+    "emptyHint": "Ask for an artifact in chat — it will show up here.",
+    "edited": "Edited {{time}}",
+    "published": "Published",
+    "private": "Private"
   },
   "pwa": {
     "installTitle": "Install NexusLocal on this device",
