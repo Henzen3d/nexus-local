@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import { detectInitialLocale, ensureLocale } from './i18n'
 import App from './App'
+import './fonts.css'
 import './index.css'
 
 // Register PWA service worker with auto-update.
