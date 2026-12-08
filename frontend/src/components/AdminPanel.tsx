@@ -405,7 +405,7 @@ function AdminPanelMobile() {
         <button type="button" className="settings-mobile-header-btn" onClick={popScreen} title={t("common.back")} aria-label={t("settings.backToPrevious")}>
           <ChevronLeft size={20} />
         </button>
-        <span className="settings-mobile-header-title">{title}</span>
+        <h1 className="settings-mobile-header-title">{title}</h1>
         <button type="button" className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("common.info")} aria-label={t("common.info")}>
           <Info size={18} />
         </button>
@@ -451,10 +451,10 @@ function AdminPanelMobile() {
       {currentScreen === 'list' && (
         <div className="settings-mobile-container-view">
           <header className="settings-mobile-header">
-            <button type="button" className="settings-mobile-header-btn" onClick={() => closeSettings()} title={t("settings.closeSettings")} aria-label={t("settings.closeModal")}>
+            <button type="button" className="settings-mobile-header-btn" onClick={() => closeSettings()} title={t("common.back")} aria-label={t("settings.backToPrevious")}>
               <ChevronLeft size={20} />
             </button>
-            <span className="settings-mobile-header-title">{t("settings.title")}</span>
+            <h1 className="settings-mobile-header-title">{t("settings.title")}</h1>
             <button type="button" className="settings-mobile-header-btn" onClick={() => alert('NexusLocal v1.0.0 (Local-First AI Server)')} title={t("settings.information")} aria-label={t("settings.information")}>
               <Info size={18} />
             </button>
@@ -492,7 +492,7 @@ function AdminPanelMobile() {
 
             {/* General Preferences Section */}
             <div className="settings-card-section">
-              <div className="settings-card-section-title">{t("settings.appearancePrefs")}</div>
+              <h2 className="settings-card-section-title">{t("settings.appearancePrefs")}</h2>
 
               <button type="button" className="settings-list-item" onClick={() => { setActiveBottomSheet('uiLevel'); triggerHaptic() }}>
                 <span className="settings-list-item-left">
@@ -570,7 +570,7 @@ function AdminPanelMobile() {
 
             {/* Model capabilities & Tools */}
             <div className="settings-card-section">
-              <div className="settings-card-section-title">{t("settings.modelsAgents")}</div>
+              <h2 className="settings-card-section-title">{t("settings.modelsAgents")}</h2>
 
               <button type="button" className="settings-list-item" onClick={() => pushScreen('capacidades')}>
                 <span className="settings-list-item-left">
@@ -660,7 +660,7 @@ function AdminPanelMobile() {
 
             {/* System Info & Permissions */}
             <div className="settings-card-section">
-              <div className="settings-card-section-title">{t("settings.systemSecurity")}</div>
+              <h2 className="settings-card-section-title">{t("settings.systemSecurity")}</h2>
 
               <button type="button" className="settings-list-item" onClick={() => pushScreen('permissoes')}>
                 <span className="settings-list-item-left">
@@ -775,8 +775,9 @@ function AdminPanelMobile() {
 
             <div className="settings-card-section" style={{ padding: '16px', gap: '14px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.fullName")}</label>
+                <label htmlFor="mobile-settings-full-name" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.fullName")}</label>
                 <input 
+                  id="mobile-settings-full-name"
                   type="text" 
                   value={tempFullName} 
                   onChange={(e) => setTempFullName(e.target.value)}
@@ -785,8 +786,9 @@ function AdminPanelMobile() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.howToCall")}</label>
+                <label htmlFor="mobile-settings-display-name" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.howToCall")}</label>
                 <input 
+                  id="mobile-settings-display-name"
                   type="text" 
                   value={tempDisplayName} 
                   onChange={(e) => setTempDisplayName(e.target.value)}
@@ -795,8 +797,9 @@ function AdminPanelMobile() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.occupation")}</label>
+                <label htmlFor="mobile-settings-occupation" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.occupation")}</label>
                 <select 
+                  id="mobile-settings-occupation"
                   value={tempOccupation} 
                   onChange={(e) => setTempOccupation(e.target.value)}
                   style={{ width: '100%', padding: '10px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-md)', color: 'var(--ink)', fontSize: '14px' }}
@@ -811,8 +814,9 @@ function AdminPanelMobile() {
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.customInstructions")}</label>
+                <label htmlFor="mobile-settings-instructions" style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '6px' }}>{t("settings.customInstructions")}</label>
                 <textarea 
+                  id="mobile-settings-instructions"
                   value={tempInstructions} 
                   onChange={(e) => setTempInstructions(e.target.value)}
                   placeholder={t("settings.instructionsPlaceholder")}
@@ -873,7 +877,7 @@ function AdminPanelMobile() {
               </button>
             </div>
 
-            <div className="settings-card-section-title" style={{ marginTop: '12px' }}>🎁 Provedores Gratuitos/Testes</div>
+            <h2 className="settings-card-section-title" style={{ marginTop: '12px' }}>🎁 Provedores Gratuitos/Testes</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {providers.filter(p => p.is_free).map(prov => {
                 const apiKeyUrl = getProviderApiKeyUrl(prov.id)
@@ -1042,7 +1046,7 @@ function AdminPanelMobile() {
               })}
             </div>
 
-            <div className="settings-card-section-title" style={{ marginTop: '12px' }}>💎 Provedores Pagos</div>
+            <h2 className="settings-card-section-title" style={{ marginTop: '12px' }}>💎 Provedores Pagos</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               {providers.filter(p => !p.is_free).map(prov => {
                 const apiKeyUrl = getProviderApiKeyUrl(prov.id)
@@ -2634,10 +2638,11 @@ function AdminPanelDesktop() {
                 </div>
 
                 <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
+                  <label htmlFor="settings-full-name" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
                     {t('settings.fullNameAlt')}
                   </label>
                   <input
+                    id="settings-full-name"
                     type="text"
                     value={fullName}
                     onChange={(e) => setProfile({ fullName: e.target.value })}
@@ -2654,10 +2659,11 @@ function AdminPanelDesktop() {
                 </div>
 
                 <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
+                  <label htmlFor="settings-display-name" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
                     {t('settings.howClaudeCall')}
                   </label>
                   <input
+                    id="settings-display-name"
                     type="text"
                     value={displayName}
                     onChange={(e) => setProfile({ displayName: e.target.value })}
@@ -2674,10 +2680,11 @@ function AdminPanelDesktop() {
                 </div>
 
                 <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
+                  <label htmlFor="settings-occupation" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '6px', color: 'var(--ink)' }}>
                     {t('settings.occupationDesc')}
                   </label>
                   <select
+                    id="settings-occupation"
                     value={occupation}
                     onChange={(e) => setProfile({ occupation: e.target.value })}
                     style={{
@@ -2700,13 +2707,14 @@ function AdminPanelDesktop() {
                 </div>
 
                 <div style={{ marginBottom: '24px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px', color: 'var(--ink)' }}>
+                  <label htmlFor="settings-instructions" style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px', color: 'var(--ink)' }}>
                     {t('settings.instructionsForClaude')}
                   </label>
                   <p style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '8px', lineHeight: '1.4' }}>
                     {t('settings.instructionsHint')}
                   </p>
                   <textarea
+                    id="settings-instructions"
                     value={customInstructions}
                     onChange={(e) => setProfile({ customInstructions: e.target.value })}
                     placeholder={t("settings.instructionsPlaceholder")}
@@ -2817,6 +2825,7 @@ function AdminPanelDesktop() {
                     <p style={{ fontSize: '12px', color: 'var(--muted)' }}>{t('settings.languageDesc')}</p>
                   </div>
                   <select
+                    aria-label={t('settings.language')}
                     style={{
                       padding: '6px 12px',
                       borderRadius: 'var(--radius-md)',
@@ -2841,6 +2850,7 @@ function AdminPanelDesktop() {
                     <p style={{ fontSize: '12px', color: 'var(--muted)' }}>{t('settings.fontStyleChatDesc')}</p>
                   </div>
                   <select
+                    aria-label={t('settings.fontStyleChatTitle')}
                     style={{
                       padding: '6px 12px',
                       borderRadius: 'var(--radius-md)',
@@ -2864,6 +2874,7 @@ function AdminPanelDesktop() {
                     <p style={{ fontSize: '12px', color: 'var(--muted)' }}>{t('settings.modelSortModeDesc')}</p>
                   </div>
                   <select
+                    aria-label={t('settings.modelSortModeTitle')}
                     style={{
                       padding: '6px 12px',
                       borderRadius: 'var(--radius-md)',

@@ -69,6 +69,7 @@
     "tooManyAttempts": "Muitas tentativas de login. Aguarde alguns minutos e tente novamente."
   },
   "chat": {
+    "conversation": "Conversa",
     "generationError": "Erro na geração da resposta",
     "openSidebar": "Abrir menu lateral",
     "greetingMorning": "Bom dia",

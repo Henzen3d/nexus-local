@@ -69,6 +69,7 @@
     "tooManyAttempts": "Zu viele Anmeldeversuche. Warten Sie einige Minuten und versuchen Sie es erneut."
   },
   "chat": {
+    "conversation": "Unterhaltung",
     "effortDroppedFailover": "Das Ausweichmodell unterstützt keine Aufwandssteuerung; Antwort im Standardmodus generiert.",
     "effortDroppedUnsupported": "Das ausgewählte Modell unterstützt keine Denkaufwandssteuerung.",
     "effortDroppedProvider": "Der Anbieter hat den Aufwandsparameter abgelehnt; erneuter Versuch ohne diesen.",

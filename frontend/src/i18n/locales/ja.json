@@ -69,6 +69,7 @@
     "tooManyAttempts": "ログイン試行回数が多すぎます。数分待ってからもう一度お試しください。"
   },
   "chat": {
+    "conversation": "会話",
     "effortDroppedFailover": "フォールバックモデルは推論深度制御をサポートしていません。標準設定で生成されました。",
     "effortDroppedUnsupported": "選択されたモデルは推論深度制御をサポートしていません。",
     "effortDroppedProvider": "プロバイダーが推論パラメータを拒否しました。パラメータなしで再試行します。",

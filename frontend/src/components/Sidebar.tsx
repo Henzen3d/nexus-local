@@ -817,6 +817,7 @@ export function Sidebar() {
           <button
             type="button"
             className={`sidebar-fixed-nav-item custom-tooltip-trigger ${view === 'conversations' ? 'selected' : ''}`}
+            aria-current={view === 'conversations' ? 'page' : undefined}
             data-tooltip={t('sidebar.conversations')}
             aria-label={t('sidebar.conversations')}
             onClick={() => {
@@ -830,6 +831,7 @@ export function Sidebar() {
           <button
             type="button"
             className={`sidebar-fixed-nav-item custom-tooltip-trigger ${view === 'projects' ? 'selected' : ''}`}
+            aria-current={view === 'projects' ? 'page' : undefined}
             data-tooltip={t('sidebar.projects', { defaultValue: 'Projetos' })}
             aria-label={t('sidebar.projects', { defaultValue: 'Projetos' })}
             onClick={() => {
@@ -843,6 +845,7 @@ export function Sidebar() {
           <button
             type="button"
             className={`sidebar-fixed-nav-item custom-tooltip-trigger ${view === 'library' ? 'selected' : ''}`}
+            aria-current={view === 'library' ? 'page' : undefined}
             data-tooltip={t('sidebar.library', { defaultValue: 'Biblioteca' })}
             aria-label={t('sidebar.library', { defaultValue: 'Biblioteca' })}
             onClick={() => {
@@ -856,6 +859,7 @@ export function Sidebar() {
           <button
             type="button"
             className={`sidebar-fixed-nav-item custom-tooltip-trigger ${view === 'artifacts' ? 'selected' : ''}`}
+            aria-current={view === 'artifacts' ? 'page' : undefined}
             data-tooltip={t('sidebar.artifacts')}
             aria-label={t('sidebar.artifacts')}
             onClick={() => {

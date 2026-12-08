@@ -69,6 +69,7 @@
     "tooManyAttempts": "로그인 시도가 너무 많습니다. 몇 분 후에 다시 시도하세요."
   },
   "chat": {
+    "conversation": "대화",
     "effortDroppedFailover": "대체 모델이 사고 노력 조절을 지원하지 않아 기본 설정으로 생성되었습니다.",
     "effortDroppedUnsupported": "선택한 모델은 사고 노력 조절을 지원하지 않습니다.",
     "effortDroppedProvider": "제공업체에서 노력 매개변수를 거부하여 매개변수 없이 재시도합니다.",

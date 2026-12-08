@@ -542,6 +542,12 @@ export function ChatWindow() {
 
   return (
     <main className={`chat-window ${isEmpty ? 'is-empty' : ''}`}>
+      {!isEmpty && (
+        <h1 className="nexus-ui-sr-only">
+          {chatTitle || t('chat.conversation', { defaultValue: 'Conversa' })}
+        </h1>
+      )}
+
       <header className="chat-header">
         {/* Esquerda: menu + seletor de modelo (padrão dos chats online) */}
         <div className="chat-header-left">
