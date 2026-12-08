@@ -44,7 +44,7 @@ export function ThemeSync() {
       }
       const meta = document.querySelector('meta[name="theme-color"]')
       if (meta) {
-        meta.setAttribute('content', resolvedTheme === 'light' ? '#ffffff' : '#1f1f1e')
+        meta.setAttribute('content', resolvedTheme === 'light' ? '#ffffff' : '#141413')
       }
 
       // Duplo rAF: garante um frame pintado com o atributo novo antes de
