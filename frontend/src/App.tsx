@@ -19,6 +19,7 @@ import { LibraryPanel } from './components/LibraryPanel'
 import { ChatProvider } from './context/ChatContext'
 import { Login } from './components/Login'
 import { MemoryOnboarding } from './components/MemoryOnboarding'
+import { ThemeSync } from './components/ThemeSync'
 import { loadTtsPrefs } from './lib/ttsPlayer'
 import { PwaInstallBanner } from './components/PwaInstallBanner'
 import { applyDocumentLang } from './i18n'
@@ -169,7 +170,6 @@ export default function App() {
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const setSidebarOpen = useStore((s) => s.setSidebarOpen)
   const view = useStore((s) => s.view)
-  const theme = useStore((s) => s.theme)
   const chatFont = useStore((s) => s.chatFont)
   const artifactPanelOpen = useStore((s) => s.artifactPanelOpen)
   const activeArtifact = useStore((s) => s.activeArtifact)
@@ -229,49 +229,6 @@ export default function App() {
   }, [setDeferredPrompt, setIsInstallable])
 
   useEffect(() => {
-    const applyTheme = () => {
-      const root = document.documentElement
-      let resolvedTheme = theme
-      if (theme === 'system') {
-        resolvedTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-      }
-      root.setAttribute('data-theme', resolvedTheme)
-      const metaColorScheme = document.querySelector('meta[name="color-scheme"]')
-      if (metaColorScheme) {
-        metaColorScheme.setAttribute('content', theme === 'system' ? 'light dark' : theme)
-      }
-      const meta = document.querySelector('meta[name="theme-color"]')
-      if (meta) {
-        meta.setAttribute('content', resolvedTheme === 'light' ? '#ffffff' : '#1f1f1e')
-      }
-    }
-
-    applyTheme()
-
-    if (theme === 'system') {
-      const media = window.matchMedia('(prefers-color-scheme: dark)')
-      const listener = () => applyTheme()
-      media.addEventListener('change', listener)
-      return () => media.removeEventListener('change', listener)
-    }
-  }, [theme])
-
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.storageArea && e.storageArea !== window.localStorage) return
-      if (e.key !== 'nexuslocal_theme' && e.key !== null) return
-      const raw = e.key === null ? null : e.newValue
-      const next: 'light' | 'dark' | 'system' =
-        raw === 'light' || raw === 'dark' || raw === 'system' ? raw : 'system'
-      if (useStore.getState().theme !== next) {
-        useStore.getState().syncThemeFromStorage(next)
-      }
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
-
-  useEffect(() => {
     document.documentElement.setAttribute('data-chat-font', chatFont)
   }, [chatFont])
 
@@ -295,7 +252,12 @@ export default function App() {
   useOnlineStatus()
 
   if (!token) {
-    return <Login onLoginSuccess={setAuth} />
+    return (
+      <>
+        <ThemeSync />
+        <Login onLoginSuccess={setAuth} />
+      </>
+    )
   }
 
   const hasArtifact = !!activeArtifact
@@ -310,6 +272,7 @@ export default function App() {
 
   return (
     <ChatProvider>
+      <ThemeSync />
       <a
         href="#composer-input"
         className="skip-to-composer"

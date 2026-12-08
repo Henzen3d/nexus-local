@@ -6,6 +6,7 @@ import {
   MoreVertical, Star, Sun, Moon, Folder, Search, PanelLeftClose, PanelLeftOpen, Plus,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '../store/useStore'
 import { api } from '../api/client'
 import type { Artifact, Conversation, Project } from '../types'
@@ -24,6 +25,30 @@ type AnchorRect = { top: number; left: number; right: number; bottom: number; wi
 function toAnchor(el: DOMRect | HTMLElement): AnchorRect {
   const r = el instanceof DOMRect ? el : el.getBoundingClientRect()
   return { top: r.top, left: r.left, right: r.right, bottom: r.bottom, width: r.width, height: r.height }
+}
+
+/** Botão de tema isolado: só ele re-renderiza na troca de tema, não a lista de conversas. */
+function SidebarThemeToggle() {
+  const { t } = useTranslation()
+  const theme = useStore((s) => s.theme)
+  const setTheme = useStore((s) => s.setTheme)
+  const label = theme === 'dark' ? t('sidebar.themeToLight') : t('sidebar.themeToDark')
+
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      tabIndex={-1}
+      onClick={(e) => {
+        e.stopPropagation()
+        setTheme(theme === 'dark' ? 'light' : 'dark')
+      }}
+      title={label}
+      aria-label={label}
+    >
+      {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+    </Button>
+  )
 }
 
 export function Sidebar() {
@@ -53,10 +78,33 @@ export function Sidebar() {
     user,
     displayName,
     logout,
-    theme,
-    setTheme,
     uiLevel,
-  } = useStore()
+  } = useStore(useShallow((s) => ({
+    conversations: s.conversations,
+    activeConversationId: s.activeConversationId,
+    loadConversations: s.loadConversations,
+    loadConversation: s.loadConversation,
+    startNewConversation: s.startNewConversation,
+    renameConversation: s.renameConversation,
+    deleteConversation: s.deleteConversation,
+    favoriteConversation: s.favoriteConversation,
+    sidebarOpen: s.sidebarOpen,
+    setSidebarOpen: s.setSidebarOpen,
+    setView: s.setView,
+    closeSettings: s.closeSettings,
+    setConversationProjectId: s.setConversationProjectId,
+    setProjectName: s.setProjectName,
+    showToast: s.showToast,
+    view: s.view,
+    activeConversationArtifacts: s.activeConversationArtifacts,
+    setActiveArtifact: s.setActiveArtifact,
+    setArtifactPanelOpen: s.setArtifactPanelOpen,
+    loadArtifactHistory: s.loadArtifactHistory,
+    user: s.user,
+    displayName: s.displayName,
+    logout: s.logout,
+    uiLevel: s.uiLevel,
+  })))
 
   const isMobile = useIsMobile()
   const USER_NAME = displayName || user?.username || t('common.user')
@@ -984,19 +1032,7 @@ export function Sidebar() {
             </div>
           </button>
           <div className="user-card-actions" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-            <Button
-              variant="ghost"
-              size="icon"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.stopPropagation()
-                setTheme(theme === 'dark' ? 'light' : 'dark')
-              }}
-              title={theme === 'dark' ? t('sidebar.themeToLight') : t('sidebar.themeToDark')}
-              aria-label={theme === 'dark' ? t('sidebar.themeToLight') : t('sidebar.themeToDark')}
-            >
-              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
-            </Button>
+            <SidebarThemeToggle />
             <Button
               variant="ghost"
               size="icon"

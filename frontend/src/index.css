@@ -211,6 +211,19 @@ html[data-theme="dark"] {
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
 }
 
+/* ═══════════════════════════════════════════════════════════════
+   Troca de tema atômica (plano3/3.2)
+   O ThemeSync adiciona `.theme-switching` no <html> durante o swap
+   e remove depois de um frame pintado. Sem transições nesse instante,
+   nenhum elemento fica num estado intermediário ilegível
+   (cartões cinza com texto escuro, badges vazios).
+   ═══════════════════════════════════════════════════════════════ */
+html.theme-switching *,
+html.theme-switching *::before,
+html.theme-switching *::after {
+  transition: none !important;
+}
+
 /* ════════════════════════════════════════════════════════════
    Reset
    ════════════════════════════════════════════════════════════ */
