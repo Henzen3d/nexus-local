@@ -48,6 +48,7 @@
   --primary:              #cc785c;
   --primary-active:       #a9583e;
   --primary-disabled:     rgba(204,120,92,0.25);
+  --nav-selected-text:    #e6a189;   /* coral legível sobre --surface-dark-elevated (AA) */
   --selection:            #4b8cff;   /* seleção e estados ativos, como na referência */
 
   /* ── Semânticos ──────────────────────────────────────────── */
@@ -146,6 +147,7 @@ html[data-theme="light"] {
   --chip-icon:            #666666;
   --selection:            #2563eb;
   --danger:               #b3261e;   /* texto de erro (AA sobre superfícies claras) */
+  --nav-selected-text:    #8f4326;   /* coral escurecido p/ AA sobre --surface-dark-elevated */
 
   /* Aliases para painel e componentes */
   --text:                 var(--ink);
@@ -8454,7 +8456,7 @@ html[data-theme="light"] .settings-modal-overlay {
 
 .sidebar-fixed-nav-item.selected {
   background: var(--surface-dark-elevated);
-  color: var(--primary);
+  color: var(--nav-selected-text);
   font-weight: 600;
 }
 

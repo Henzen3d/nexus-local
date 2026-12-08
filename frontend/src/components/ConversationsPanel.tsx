@@ -326,7 +326,12 @@ export function ConversationsPanel() {
         )}
 
         {/* List content */}
-        <div className="conversations-content-area">
+        <div
+          className="conversations-content-area"
+          role="region"
+          aria-label={t('conversations.title')}
+          tabIndex={0}
+        >
           {conversations.length === 0 ? (
             <div className="panel-empty-state">
               <MessageSquare size={36} />
