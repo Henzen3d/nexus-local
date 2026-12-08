@@ -19113,6 +19113,21 @@ html[data-theme="light"] .model-option-provider-tag {
   line-height: 1.3;
 }
 
+/* Data/hora relativa na linha da conversa: diferencia títulos repetidos. */
+.conv-row-time {
+  flex-shrink: 0;
+  padding-right: 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.52);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.conv-item.active .conv-row-time {
+  color: rgba(255, 255, 255, 0.72);
+}
+
 .conv-project-chip {
   flex-shrink: 0;
   padding: 1px 6px;
@@ -19204,6 +19219,19 @@ html[data-theme="light"] .model-option-provider-tag {
 
   .user-delete-btn {
     min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Ações da tabela da Biblioteca: 24–28px viravam alvos impossíveis no dedo. */
+  .icon-btn-subtle,
+  .library-toggle-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .library-table-conv-link {
+    display: inline-flex;
+    align-items: center;
     min-height: 44px;
   }
 }

@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next'
 import { useStore } from '../store/useStore'
 import { useHaptic } from '../hooks/useHaptic'
 import { useLocalDate } from '../hooks/useLocalDate'
-import { differenceInLocalDays, parseUtc } from '../lib/dates'
+import { getCapitalizedRelativeTime } from '../lib/relativeTime'
 import { isImeComposing } from '../lib/ime'
 import type { Conversation } from '../types'
 import { ModalDialog } from './ui/ModalDialog'
@@ -347,13 +347,17 @@ export function ConversationsPanel() {
               {conversations.map((c) => {
                 const isSelected = selectedIds.includes(c.id)
                 const timeString = getRelativeTime(c.updated_at, now, t, i18n.language)
-                const capitalizedTime = timeString.charAt(0).toUpperCase() + timeString.slice(1)
+                // Títulos iguais são comuns ("Nova conversa"): o horário entra no
+                // tooltip/aria-label para diferenciar as linhas sem poluir a lista.
+                const rowLabel = timeString ? `${c.title} · ${timeString}` : c.title
                 return (
                   <div
                     key={c.id}
                     className={`conversation-row-item ${
                       isSelectMode ? 'in-select-mode' : ''
                     } ${isSelected ? 'row-selected' : ''}`}
+                    title={rowLabel}
+                    aria-label={rowLabel}
                      onTouchStart={(e) => handleTouchStart(e, c.id, c.title, !!c.is_favorite)}
                      onTouchMove={handleTouchMove}
                      onTouchEnd={handleTouchEnd}
@@ -413,7 +417,7 @@ export function ConversationsPanel() {
                         </span>
                       )}
                       <span className="row-conversation-meta">
-                        {capitalizedTime}
+                        {timeString}
                       </span>
                     </div>
                   </div>
@@ -544,17 +548,5 @@ export function ConversationsPanel() {
 }
 
 function getRelativeTime(dateString: string, now: Date, t: TFunction, locale: string) {
-  const time = parseUtc(dateString)
-  if (time === null) return ''
-  const date = new Date(time)
-  const daysAgo = differenceInLocalDays(date, now)
-  if (daysAgo === 1) return t('time.yesterday')
-  if (daysAgo >= 7) return date.toLocaleDateString(locale, { day: 'numeric', month: 'short' })
-  if (daysAgo > 1) return t('time.daysAgo', { count: daysAgo })
-
-  const diffMs = now.getTime() - time
-  const diffMins = Math.floor(diffMs / 60000)
-  if (diffMins <= 1) return t('time.justNow')
-  if (diffMins < 60) return t('time.minutesAgo', { count: diffMins })
-  return t('time.hoursAgo', { count: Math.floor(diffMins / 60) })
+  return getCapitalizedRelativeTime(dateString, t, { now, locale })
 }

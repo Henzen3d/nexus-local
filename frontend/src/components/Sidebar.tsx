@@ -18,6 +18,7 @@ import { useHaptic } from '../hooks/useHaptic'
 import { MOBILE_BREAKPOINT, useIsMobile } from '../hooks/useIsMobile'
 import { useLocalDate } from '../hooks/useLocalDate'
 import { getConversationDateGroup, parseUtc } from '../lib/dates'
+import { getRelativeTime } from '../lib/relativeTime'
 import { isImeComposing } from '../lib/ime'
 
 type AnchorRect = { top: number; left: number; right: number; bottom: number; width: number; height: number }
@@ -52,7 +53,7 @@ function SidebarThemeToggle() {
 }
 
 export function Sidebar() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const now = useLocalDate()
   const {
     conversations,
@@ -439,6 +440,9 @@ export function Sidebar() {
 
   const renderConversationRow = (c: typeof conversations[0]) => {
     const isMenuOpen = activeMenuId === c.id
+    // Títulos repetidos ("Nova conversa") são indistinguíveis sem a data/hora.
+    const timeString = getRelativeTime(c.updated_at, t, { now, locale: i18n.language })
+    const rowLabel = timeString ? `${c.title} · ${timeString}` : c.title
 
     return (
       <div
@@ -467,6 +471,8 @@ export function Sidebar() {
           <>
             <button
               className="conv-title"
+              title={rowLabel}
+              aria-label={rowLabel}
               onTouchStart={(e) => handleItemTouchStart(e, c.id)}
               onTouchMove={handleItemTouchMove}
               onTouchEnd={handleItemTouchEnd}
@@ -495,6 +501,11 @@ export function Sidebar() {
                 )}
               </span>
             </button>
+            {timeString && (
+              <span className="conv-row-time" aria-hidden="true">
+                {timeString}
+              </span>
+            )}
             <div className="conv-actions-dropdown-container">
               <button
                 className="conv-menu-trigger"

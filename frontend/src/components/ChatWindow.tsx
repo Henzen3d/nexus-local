@@ -604,8 +604,8 @@ export function ChatWindow() {
           )}
         </div>
 
-        {/* Tela inicial: Apoiar centralizado no header */}
-        {isEmpty && !isMobile && (
+        {/* Tela inicial: Apoiar centralizado no header (só com destino real) */}
+        {SUPPORT_URL && isEmpty && !isMobile && (
           <a
             href={SUPPORT_URL}
             target="_blank"
@@ -622,8 +622,8 @@ export function ChatWindow() {
         {/* Direita: ações secundárias */}
         <div className="chat-header-right">
           <NotificationBell />
-          {/* Chat ativo: Apoiar na lateral direita */}
-          {!isEmpty && !isMobile && (
+          {/* Chat ativo: Apoiar na lateral direita (só com destino real) */}
+          {SUPPORT_URL && !isEmpty && !isMobile && (
             <a
               href={SUPPORT_URL}
               target="_blank"
@@ -635,7 +635,7 @@ export function ChatWindow() {
             </a>
           )}
 
-          {isMobile && (
+          {isMobile && (chatProjectId || SUPPORT_URL) && (
             <div className="chat-header-overflow" ref={headerMenuRef}>
               <Button
                 variant="ghost"
@@ -674,17 +674,19 @@ export function ChatWindow() {
                       </span>
                     </button>
                   )}
-                  <a
-                    href={SUPPORT_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="chat-header-menu-item support-menu-item"
-                    role="menuitem"
-                    onClick={() => setHeaderMenuOpen(false)}
-                  >
-                    <BuyCoffeeIcon size={20} className="support-btn-icon" />
-                    <span>{t('chat.supportNexus', { defaultValue: 'Apoiar o NexusLocal' })}</span>
-                  </a>
+                  {SUPPORT_URL && (
+                    <a
+                      href={SUPPORT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="chat-header-menu-item support-menu-item"
+                      role="menuitem"
+                      onClick={() => setHeaderMenuOpen(false)}
+                    >
+                      <BuyCoffeeIcon size={20} className="support-btn-icon" />
+                      <span>{t('chat.supportNexus', { defaultValue: 'Apoiar o NexusLocal' })}</span>
+                    </a>
+                  )}
                 </div>
               )}
             </div>

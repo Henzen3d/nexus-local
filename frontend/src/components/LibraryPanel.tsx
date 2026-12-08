@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { useStore } from '../store/useStore'
 import type { LibraryItem } from '../types'
 import { ImageLightbox } from './ImageLightbox'
+import { getRelativeTime as getRelativeTimeShared } from '../lib/relativeTime'
 
 export function LibraryPanel() {
   const { t, i18n } = useTranslation()
@@ -51,27 +52,8 @@ export function LibraryPanel() {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
   }
 
-  const getRelativeTime = (dateString: string) => {
-    if (!dateString) return ''
-    const d = new Date(dateString)
-    const now = new Date()
-    const diffMs = now.getTime() - d.getTime()
-    const diffMins = Math.floor(diffMs / 60000)
-    const diffHours = Math.floor(diffMs / 3600000)
-    const diffDays = Math.floor(diffMs / 86400000)
-
-    if (diffMins < 60) {
-      return diffMins <= 1 ? t('time.justNow', { defaultValue: 'agora há pouco' }) : t('time.minutesAgo', { count: diffMins, defaultValue: `há ${diffMins} min` })
-    } else if (diffHours < 24) {
-      return t(diffHours === 1 ? 'time.hoursAgo_one' : 'time.hoursAgo_other', { count: diffHours, defaultValue: `há ${diffHours} h` })
-    } else if (diffDays === 1) {
-      return t('time.yesterday', { defaultValue: 'ontem' })
-    } else if (diffDays < 7) {
-      return t('time.daysAgo', { count: diffDays, defaultValue: `há ${diffDays} dias` })
-    } else {
-      return d.toLocaleDateString(i18n.language, { day: 'numeric', month: 'short' })
-    }
-  }
+  const getRelativeTime = (dateString: string) =>
+    getRelativeTimeShared(dateString, t, { locale: i18n.language })
 
   const handleOpenConversation = async (convId?: string | null) => {
     if (!convId) return
@@ -481,7 +463,7 @@ export function LibraryPanel() {
                             {isImage && (
                               <button
                                 type="button"
-                                className="icon-btn-subtle"
+                                className="icon-btn-subtle touch-target"
                                 title={t('common.view', { defaultValue: 'Visualizar' })}
                                 onClick={(e) => {
                                   e.stopPropagation()
@@ -493,7 +475,7 @@ export function LibraryPanel() {
                             )}
                             <button
                               type="button"
-                              className="icon-btn-subtle"
+                              className="icon-btn-subtle touch-target"
                               title={t('library.download', { defaultValue: 'Baixar' })}
                               onClick={(e) => handleDownload(e, item)}
                             >
@@ -501,7 +483,7 @@ export function LibraryPanel() {
                             </button>
                             <button
                               type="button"
-                              className="icon-btn-subtle danger"
+                              className="icon-btn-subtle danger touch-target"
                               title={t('library.delete', { defaultValue: 'Excluir arquivo' })}
                               onClick={(e) => {
                                 e.stopPropagation()
