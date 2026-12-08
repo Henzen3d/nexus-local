@@ -19109,7 +19109,8 @@ html[data-theme="light"] .model-option-provider-tag {
   min-width: 0;
   max-width: 100%;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.66);
+  /* Token (não branco fixo): no tema claro a sidebar é #f8f8f8 e branco sumia. */
+  color: var(--muted-soft);
   line-height: 1.3;
 }
 
@@ -19119,13 +19120,14 @@ html[data-theme="light"] .model-option-provider-tag {
   padding-right: 2px;
   font-size: 11.5px;
   line-height: 1.3;
-  color: rgba(255, 255, 255, 0.52);
+  /* AA nos dois temas via token (branco fixo era invisível no tema claro). */
+  color: var(--muted-soft);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
 .conv-item.active .conv-row-time {
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--muted);
 }
 
 .conv-project-chip {
