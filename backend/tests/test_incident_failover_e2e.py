@@ -133,7 +133,8 @@ async def incident_db():
             provider TEXT,
             relay_used INTEGER DEFAULT 0,
             relay_model TEXT,
-            kind TEXT DEFAULT 'normal'
+            kind TEXT DEFAULT 'normal',
+            memory_eligible INTEGER DEFAULT 1
         );
         CREATE TABLE meta (
             key TEXT PRIMARY KEY,

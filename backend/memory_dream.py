@@ -168,6 +168,15 @@ def estimate_tokens(text: str) -> int:
 def _fact_scope(fact: dict) -> str:
     scope = fact.get("category") or "general"
     key = fact.get("fact_key") or ""
+    # Etapa 03: o escopo efetivo (projeto) manda na segregação. Sem isto, fatos
+    # de projetos diferentes com a mesma categoria caíam no mesmo cluster e a
+    # consolidação podia promovê-los a global.
+    raw_scope = (fact.get("scope") or "").lower()
+    project_id = fact.get("project_id")
+    if raw_scope == "project":
+        if project_id:
+            return f"project:{project_id}"
+        return f"project:unknown:{fact.get('id') or 'fact'}"
     if key.startswith("project."):
         parts = key.split(".")
         if len(parts) >= 2:
@@ -1268,6 +1277,26 @@ async def apply_dream_operations(
     facts_kept_count = 0
     new_facts_to_embed = []
 
+    facts_by_id = {f.get("id"): f for f in (facts_before or []) if f.get("id")}
+
+    def _target_scope_project(source_ids) -> tuple[str, str | None] | None:
+        """Escopo único das fontes; None se ausente/misto/desconhecido (etapa 03)."""
+        scopes: set[tuple[str, str | None]] = set()
+        for sid in source_ids or []:
+            sf = facts_by_id.get(sid)
+            if sf is None:
+                return None
+            sc = (sf.get("scope") or "global").lower()
+            if sc not in ("global", "project"):
+                return None
+            pid = sf.get("project_id") if sc == "project" else None
+            if sc == "project" and not pid:
+                return None
+            scopes.add((sc, pid))
+        if len(scopes) != 1:
+            return None
+        return next(iter(scopes))
+
     async with aiosqlite.connect(dbmod.DB_PATH) as db:
         await db.execute("PRAGMA busy_timeout = 10000;")
         await db.execute("BEGIN IMMEDIATE")
@@ -1275,6 +1304,9 @@ async def apply_dream_operations(
         try:
             for op in operations:
                 if op.action == "merge":
+                    target_scope = _target_scope_project(op.source_fact_ids)
+                    if target_scope is None:
+                        continue
                     nf = op.new_fact
                     clean_fact, drop_sec = sanitize_memory_text(nf.fact)
                     if drop_sec or not clean_fact.strip():
@@ -1285,10 +1317,12 @@ async def apply_dream_operations(
                     await db.execute(
                         """INSERT INTO user_memory
                            (id, user_id, category, fact, fact_key, confidence, is_pinned,
-                            is_active, status, source_dream_id, consolidated_at, version, embedding)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, datetime('now'), 1, ?)""",
+                            is_active, status, source_dream_id, consolidated_at, version, embedding,
+                            scope, project_id, scope_verified)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, datetime('now'), 1, ?, ?, ?, 1)""",
                         (new_id, user_id, nf.category, nf.fact, nf.fact_key, nf.confidence,
-                         1 if nf.is_pinned else 0, dream_id, emb),
+                         1 if nf.is_pinned else 0, dream_id, emb,
+                         target_scope[0], target_scope[1]),
                     )
                     facts_created_count += 1
                     if emb is None:
@@ -1305,6 +1339,9 @@ async def apply_dream_operations(
                         facts_merged_count += 1
 
                 elif op.action == "supersede":
+                    target_scope = _target_scope_project([op.old_fact_id])
+                    if target_scope is None:
+                        continue
                     nf = op.new_fact
                     clean_fact, drop_sec = sanitize_memory_text(nf.fact)
                     if drop_sec or not clean_fact.strip():
@@ -1315,10 +1352,12 @@ async def apply_dream_operations(
                     await db.execute(
                         """INSERT INTO user_memory
                            (id, user_id, category, fact, fact_key, confidence, is_pinned,
-                            is_active, status, source_dream_id, consolidated_at, version, embedding)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, datetime('now'), 1, ?)""",
+                            is_active, status, source_dream_id, consolidated_at, version, embedding,
+                            scope, project_id, scope_verified)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, datetime('now'), 1, ?, ?, ?, 1)""",
                         (new_id, user_id, nf.category, nf.fact, nf.fact_key, nf.confidence,
-                         1 if nf.is_pinned else 0, dream_id, emb),
+                         1 if nf.is_pinned else 0, dream_id, emb,
+                         target_scope[0], target_scope[1]),
                     )
                     facts_created_count += 1
                     if emb is None:

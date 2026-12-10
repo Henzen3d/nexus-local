@@ -2182,6 +2182,9 @@ async def init_db():
         # ── Always-on: fila durável de pós-processamento, cursores e recuperação ──
         await _migrate_always_on_schema(db)
 
+        # ── Pesquisa aprofundada (04A): rascunho, plano congelado e job durável ──
+        await _migrate_deep_research_schema(db)
+
         await claim_global_provider_keys(db)
         await seed_reasoning_controls(db)
 
@@ -2870,6 +2873,7 @@ async def _migrate_reliability_schema(db: aiosqlite.Connection) -> None:
                 provider_id          TEXT,
                 error_message        TEXT,
                 tool_effects_json    TEXT,
+                web_search_mode      TEXT,
                 created_at           TEXT DEFAULT (datetime('now')),
                 updated_at           TEXT DEFAULT (datetime('now')),
                 UNIQUE(user_id, request_id)
@@ -2885,6 +2889,33 @@ async def _migrate_reliability_schema(db: aiosqlite.Connection) -> None:
         await db.commit()
     except Exception as e:
         logger.error("[database migration] erro ao criar chat_turn_state: %s", e)
+
+    # 3b. Modo de busca efetivo gravado no primeiro aceite do pedido: na
+    # retomada do mesmo (user_id, request_id) o valor gravado vence o payload.
+    # Registros antigos ficam com NULL (comportamento legado preservado).
+    try:
+        await db.execute("ALTER TABLE chat_turn_state ADD COLUMN web_search_mode TEXT")
+        await db.commit()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        pass
+
+    # 3c. Escolha de uso de memória gravada no primeiro aceite do pedido:
+    # NULL = registro legado (segue o payload, padrão ligado); 1/0 = decisão
+    # já aceita para (user_id, request_id), preservada em retry/reconexão.
+    try:
+        await db.execute("ALTER TABLE chat_turn_state ADD COLUMN memory_enabled INTEGER")
+        await db.commit()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        pass
+
+    # 3d. Elegibilidade de memória por mensagem: turnos com use_memory=false
+    # não podem alimentar a extração posterior (job de fim de turno nem
+    # rotina de ociosas). DEFAULT 1 preserva mensagens antigas.
+    try:
+        await db.execute("ALTER TABLE messages ADD COLUMN memory_eligible INTEGER DEFAULT 1")
+        await db.commit()
+    except (sqlite3.OperationalError, aiosqlite.OperationalError):
+        pass
 
     # 4. Backfill idempotente de escopo para fatos legados de user_memory
     try:
@@ -3228,6 +3259,76 @@ async def _migrate_always_on_schema(db: aiosqlite.Connection) -> None:
         await db.commit()
     except Exception as e:
         logger.error("[database migration] erro ao criar project_task_progress: %s", e)
+
+
+async def _migrate_deep_research_schema(db: aiosqlite.Connection) -> None:
+    """Migração incremental da pesquisa aprofundada (corte 04A).
+
+    A tabela nasce completa numa única migração porque é nova; os índices são
+    criados depois da tabela. ``conversation_id``/``project_id`` são referências
+    lógicas sem FK: a autorização do job é o ``user_id`` e precisa sobreviver à
+    remoção da conversa/projeto associado durante a execução.
+    """
+    try:
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS deep_research_jobs (
+                id                    TEXT PRIMARY KEY,
+                user_id               TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                conversation_id       TEXT,
+                project_id            TEXT,
+                objective             TEXT NOT NULL,
+                questions_json        TEXT NOT NULL DEFAULT '[]',
+                scope                 TEXT NOT NULL DEFAULT '',
+                allowed_domains_json  TEXT NOT NULL DEFAULT '[]',
+                status                TEXT NOT NULL DEFAULT 'draft'
+                                      CHECK (status IN ('draft', 'queued', 'running', 'completed', 'partial', 'failed', 'cancelled')),
+                status_reason         TEXT,
+                plan_revision         INTEGER NOT NULL DEFAULT 1,
+                frozen_plan_json      TEXT,
+                frozen_config_json    TEXT,
+                idempotency_key       TEXT,
+                lease_owner           TEXT,
+                lease_expires_at      TEXT,
+                attempts              INTEGER NOT NULL DEFAULT 0,
+                rounds_used           INTEGER NOT NULL DEFAULT 0,
+                queries_used          INTEGER NOT NULL DEFAULT 0,
+                urls_used             INTEGER NOT NULL DEFAULT 0,
+                model_calls_used      INTEGER NOT NULL DEFAULT 0,
+                tokens_used           INTEGER NOT NULL DEFAULT 0,
+                progress_json         TEXT,
+                result_json           TEXT,
+                error_code            TEXT,
+                started_at            TEXT,
+                deadline_at           TEXT,
+                created_at            TEXT DEFAULT (datetime('now')),
+                updated_at            TEXT DEFAULT (datetime('now')),
+                completed_at          TEXT,
+                cancelled_at          TEXT
+            )
+            """
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_deep_research_user_status "
+            "ON deep_research_jobs(user_id, status, updated_at DESC)"
+        )
+        await db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_deep_research_claim "
+            "ON deep_research_jobs(status, deadline_at, created_at)"
+        )
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_deep_research_user_idempotency "
+            "ON deep_research_jobs(user_id, idempotency_key) "
+            "WHERE idempotency_key IS NOT NULL"
+        )
+        await db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_deep_research_one_active_user "
+            "ON deep_research_jobs(user_id) "
+            "WHERE status IN ('queued', 'running')"
+        )
+        await db.commit()
+    except Exception as e:
+        logger.error("[database migration] erro ao criar deep_research_jobs: %s", e)
 
 
 async def seed_reasoning_controls(db: aiosqlite.Connection) -> int:
@@ -3902,8 +4003,15 @@ async def deactivate_memory_by_key(
     scope: str | None = None,
     project_id: str | None = None,
 ) -> None:
-    """Soft-deletes a memory fact by fact_key within the target scope."""
+    """Soft-deletes a memory fact by fact_key within the target scope.
+
+    Escopo ``unknown`` (ou ``project`` sem ``project_id``) não desativa nada:
+    sem fronteira conhecida, desativar por chave apagaria fatos homônimos de
+    outros projetos/global (etapa 03). ``scope=None`` mantém o legado.
+    """
     if not fact_key:
+        return
+    if scope == "unknown" or (scope == "project" and not project_id):
         return
     async with aiosqlite.connect(DB_PATH) as db:
         if scope == "project" and project_id:
@@ -5706,9 +5814,21 @@ async def upsert_chat_turn_state(
     provider_id: str | None = None,
     error_message: str | None = None,
     tool_effects: Any = None,
+    web_search_mode: str | None = None,
+    memory_enabled: int | None = None,
     commit: bool = True,
 ) -> None:
-    """Persiste estado durável do turno por (user_id, request_id) para reconciliação pós-reload."""
+    """Persiste estado durável do turno por (user_id, request_id) para reconciliação pós-reload.
+
+    ``web_search_mode`` gravado vale para o pedido inteiro: o primeiro valor
+    aceito é preservado (``COALESCE(existing, excluded)``) — um retry do
+    mesmo request_id não o substitui; registros legados (NULL) são
+    preenchidos pelo primeiro upsert que informar o modo.
+
+    ``memory_enabled`` (1/0) segue a mesma regra: a escolha do primeiro aceite
+    vence qualquer payload posterior do mesmo request_id. NULL em registros
+    legados mantém o comportamento anterior (segue o payload).
+    """
     if not user_id or not request_id:
         return
     import uuid
@@ -5722,8 +5842,8 @@ async def upsert_chat_turn_state(
                    id, user_id, request_id, conversation_id, project_id,
                    user_message_id, assistant_message_id, status,
                    partial_content, model_id, provider_id, error_message,
-                   tool_effects_json, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                   tool_effects_json, web_search_mode, memory_enabled, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                ON CONFLICT(user_id, request_id) DO UPDATE SET
                    conversation_id = COALESCE(excluded.conversation_id, chat_turn_state.conversation_id),
                    project_id = COALESCE(excluded.project_id, chat_turn_state.project_id),
@@ -5735,6 +5855,8 @@ async def upsert_chat_turn_state(
                    provider_id = COALESCE(excluded.provider_id, chat_turn_state.provider_id),
                    error_message = COALESCE(excluded.error_message, chat_turn_state.error_message),
                    tool_effects_json = COALESCE(excluded.tool_effects_json, chat_turn_state.tool_effects_json),
+                   web_search_mode = COALESCE(chat_turn_state.web_search_mode, excluded.web_search_mode),
+                   memory_enabled = COALESCE(chat_turn_state.memory_enabled, excluded.memory_enabled),
                    updated_at = datetime('now')""",
             (
                 row_id,
@@ -5750,6 +5872,8 @@ async def upsert_chat_turn_state(
                 provider_id,
                 error_message,
                 effects_json,
+                web_search_mode,
+                memory_enabled,
             ),
         )
         if commit:
@@ -5804,7 +5928,8 @@ async def get_chat_turn_state(
             """SELECT id, user_id, request_id, conversation_id, project_id,
                       user_message_id, assistant_message_id, status,
                       partial_content, model_id, provider_id, error_message,
-                      tool_effects_json, created_at, updated_at
+                      tool_effects_json, created_at, updated_at, web_search_mode,
+                      memory_enabled
                FROM chat_turn_state
                WHERE user_id = ? AND request_id = ?""",
             (user_id, request_id),
@@ -5835,6 +5960,8 @@ async def get_chat_turn_state(
             "tool_effects": effects_val,
             "created_at": row[13],
             "updated_at": row[14],
+            "web_search_mode": row[15] if len(row) > 15 else None,
+            "memory_enabled": row[16] if len(row) > 16 else None,
         }
     except (sqlite3.OperationalError, aiosqlite.OperationalError):
         return None
@@ -5852,7 +5979,8 @@ async def get_latest_incomplete_turn_for_conversation(
         async with db.execute(
             """SELECT request_id, conversation_id, project_id, user_message_id,
                       assistant_message_id, status, partial_content, model_id,
-                      provider_id, error_message, updated_at
+                      provider_id, error_message, updated_at, web_search_mode,
+                      memory_enabled
                FROM chat_turn_state
                WHERE user_id = ? AND conversation_id = ?
                  AND status IN ('accepted', 'streaming', 'stopped', 'incomplete', 'failed')
@@ -5863,6 +5991,8 @@ async def get_latest_incomplete_turn_for_conversation(
             row = await cur.fetchone()
         if not row:
             return None
+        memory_enabled_raw = row[12] if len(row) > 12 else None
+        memory_enabled = None if memory_enabled_raw is None else bool(memory_enabled_raw)
         d: dict = {
             "request_id": row[0],
             "conversation_id": row[1],
@@ -5875,6 +6005,10 @@ async def get_latest_incomplete_turn_for_conversation(
             "provider_id": row[8],
             "error_message": row[9],
             "updated_at": row[10],
+            "web_search_mode": row[11] if len(row) > 11 else None,
+            # Escolha do primeiro aceite (false preservado; null = legado).
+            "use_memory": memory_enabled,
+            "memory_enabled": memory_enabled,
         }
         # Garante que nenhuma resposta finalizada posterior invalidou este estado
         if d.get("assistant_message_id"):

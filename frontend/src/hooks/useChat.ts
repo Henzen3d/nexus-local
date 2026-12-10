@@ -6,6 +6,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { getTalk } from '../lib/talkLoop'
 import { usePresence } from './usePresence'
 import { decodeChatFrame, isStreamEndSuccess, isTurnProgressFrame } from '../lib/chatProtocol'
+import { applyWebSearchMode, normalizeRetryRequest } from '../lib/webSearchMode'
+import { normalizeRetryMemoryRequest } from '../lib/personalMemory'
 import type { WSMessage, Attachment, ChatRequest } from '../types'
 
 const AUTH_CLOSE_CODE = 4001
@@ -133,7 +135,10 @@ export function useChat() {
         : null
     if (!targetReq) return false
     if (expectedRequestId && targetReq.request_id !== expectedRequestId) return false
-    return sendTurn(reasoningEffort ? { ...targetReq, reasoning_effort: reasoningEffort } : targetReq)
+    // Retry preserva as escolhas do pedido original (busca e memória pessoal),
+    // mesmo se os seletores mudaram depois do envio.
+    const preserved = normalizeRetryMemoryRequest(normalizeRetryRequest(targetReq))
+    return sendTurn(reasoningEffort ? { ...preserved, reasoning_effort: reasoningEffort } : preserved)
   }, [sendTurn])
 
   const {
@@ -142,7 +147,6 @@ export function useChat() {
     fusionMode,
     addUserMessage,
     token,
-    webSearchActive,
     activeProjectId,
   } = useStore(useShallow((s) => ({
     selectedModelId: s.selectedModelId,
@@ -150,7 +154,6 @@ export function useChat() {
     fusionMode: s.fusionMode,
     addUserMessage: s.addUserMessage,
     token: s.token,
-    webSearchActive: s.webSearchActive,
     activeProjectId: s.activeProjectId,
   })))
 
@@ -903,8 +906,12 @@ export function useChat() {
 
       const activeEffort = useStore.getState().getActiveReasoningEffort()
       const isVoiceMode = voiceMode !== undefined ? voiceMode : getTalk().mode === 'loop'
+      // Modos atuais dos seletores, lidos na hora do envio (pedidos novos apenas;
+      // retries preservam as escolhas do pedido original).
+      const webSearchMode = useStore.getState().webSearchMode
+      const usePersonalMemory = useStore.getState().usePersonalMemory
 
-      if (!sendTurn({
+      if (!sendTurn(applyWebSearchMode({
           request_id: nextTurnId(),
           conversation_id: useStore.getState().activeConversationId,
           message: text,
@@ -915,14 +922,15 @@ export function useChat() {
           fusion: fusionMode,
           voice_mode: isVoiceMode ? true : undefined,
           attachment_ids: safeAttachmentIds.length > 0 ? safeAttachmentIds : undefined,
-          web_search: webSearchActive,
-          // Always request memory; backend honors global profile.memory_enabled
-          use_memory: true,
+          web_search: false,
+          // Escolha atual do seletor, congelada neste pedido. O backend segue
+          // honrando a configuração global de memória do perfil.
+          use_memory: usePersonalMemory,
           // Bind new turns / new chats to active project workspace (RAG)
           project_id: activeProjectId || undefined,
           project_context_debug: !!(import.meta.env.DEV),
           client_timezone_offset: new Date().getTimezoneOffset(),
-      })) return false
+      }, webSearchMode))) return false
       addUserMessage(displayText ?? text, attachments)
       return true
     },
@@ -931,7 +939,6 @@ export function useChat() {
       selectedProviderId,
       fusionMode,
       addUserMessage,
-      webSearchActive,
       activeProjectId,
       sendTurn,
     ]

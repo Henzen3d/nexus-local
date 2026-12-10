@@ -1,20 +1,24 @@
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   Plus,
   Paperclip,
   Sparkles,
   Loader2,
   Globe,
+  Search,
+  CircleOff,
   Dna,
   Check,
   Camera,
   Image as ImageIcon,
   FolderOpen,
   FolderPlus,
+  Brain,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store/useStore'
 import { useIsMobile } from '../hooks/useIsMobile'
+import type { WebSearchMode } from '../types'
 
 interface PlusActionMenuProps {
   onOpenFilePicker: () => void
@@ -47,16 +51,192 @@ export function PlusActionMenu({
 }: PlusActionMenuProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
+  const [menuMaxHeight, setMenuMaxHeight] = useState<number | undefined>(undefined)
+  const [menuPlacement, setMenuPlacement] = useState<'above' | 'below'>('above')
   const menuRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  // Foco pendente quando o menu abre pelo teclado (Enter/Espaço/Setas no trigger).
+  const pendingFocusRef = useRef<'first' | 'last' | null>(null)
   const isMobile = useIsMobile()
 
   const {
     fusionMode,
     setFusionMode,
-    webSearchActive,
-    setWebSearchActive,
+    webSearchMode,
+    setWebSearchMode,
+    usePersonalMemory,
+    setUsePersonalMemory,
     uiLevel,
   } = useStore()
+
+  const webSearchOptions: { mode: WebSearchMode; icon: typeof Globe; label: string; desc: string }[] = [
+    {
+      mode: 'auto',
+      icon: Globe,
+      label: t('chat.webSearchModeAuto', { defaultValue: 'Automática' }),
+      desc: t('chat.webSearchModeAutoDesc', { defaultValue: 'O app decide quando buscar' }),
+    },
+    {
+      mode: 'on',
+      icon: Search,
+      label: t('chat.webSearchModeOn', { defaultValue: 'Buscar neste turno' }),
+      desc: t('chat.webSearchModeOnDesc', { defaultValue: 'Consulta a web nesta resposta' }),
+    },
+    {
+      mode: 'off',
+      icon: CircleOff,
+      label: t('chat.webSearchModeOff', { defaultValue: 'Desligada' }),
+      desc: t('chat.webSearchModeOffDesc', { defaultValue: 'Responde sem buscar na web' }),
+    },
+  ]
+
+  /**
+   * Posição e altura máxima do menu a partir da posição real do botão + e da
+   * área visível (`visualViewport`, que reflete o teclado virtual). Acima é o
+   * padrão; quando falta espaço acima — um piso fixo estouraria o teto visual
+   * e cortaria os primeiros itens — o menu vira para baixo, se couber melhor
+   * abaixo. A altura nunca excede o espaço do lado escolhido até a borda
+   * visível, e o conteúdo rola internamente até o último item.
+   */
+  const getMenuLayout = useCallback((): { maxHeight: number; placement: 'above' | 'below' } => {
+    const trigger = triggerRef.current
+    if (!trigger) return { maxHeight: 440, placement: 'above' }
+    const rect = trigger.getBoundingClientRect()
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null
+    const visibleTop = vv ? vv.offsetTop : 0
+    const visibleHeight = vv ? vv.height : window.innerHeight
+    const visibleBottom = visibleTop + visibleHeight
+    const gap = isMobile ? 12 : 10
+    const margin = 8
+    const aboveAvail = rect.top - visibleTop - gap - margin
+    const belowAvail = visibleBottom - rect.bottom - gap - margin
+    const MIN_ABOVE = 160
+    const placement: 'above' | 'below' =
+      aboveAvail < MIN_ABOVE && belowAvail > aboveAvail ? 'below' : 'above'
+    const floored = Math.floor(placement === 'below' ? belowAvail : aboveAvail)
+    const maxHeight = floored >= 48 ? floored : Math.max(floored, 0)
+    return { maxHeight, placement }
+  }, [isMobile])
+
+  const getMenuItems = useCallback((): HTMLButtonElement[] => {
+    const root = menuRef.current?.querySelector<HTMLElement>('[role="menu"]')
+    if (!root) return []
+    return Array.from(root.querySelectorAll<HTMLButtonElement>('button:not([disabled])'))
+  }, [])
+
+  const focusMenuItem = useCallback((item: HTMLElement | null | undefined) => {
+    if (!item) return
+    item.focus({ preventScroll: true })
+    const menuEl = item.closest<HTMLElement>('[role="menu"]')
+    if (menuEl) {
+      const menuRect = menuEl.getBoundingClientRect()
+      const r = item.getBoundingClientRect()
+      if (r.top < menuRect.top) {
+        menuEl.scrollTop -= menuRect.top - r.top
+      } else if (r.bottom > menuRect.bottom) {
+        menuEl.scrollTop += r.bottom - menuRect.bottom
+      }
+    }
+  }, [])
+
+  const openMenu = useCallback(
+    (focusTarget: 'first' | 'last' | null) => {
+      pendingFocusRef.current = focusTarget
+      // Calcula antes da primeira pintura: nada de flash estourando o topo.
+      const layout = getMenuLayout()
+      setMenuMaxHeight(layout.maxHeight)
+      setMenuPlacement(layout.placement)
+      setOpen(true)
+    },
+    [getMenuLayout],
+  )
+
+  // Ao abrir: recalcula a altura (layout/teclado virtual) e, se a abertura foi
+  // pelo teclado, move o foco para o primeiro (ou último, com ArrowUp) item.
+  useEffect(() => {
+    if (!open) return
+    const updateHeight = () => {
+      const layout = getMenuLayout()
+      setMenuMaxHeight(layout.maxHeight)
+      setMenuPlacement(layout.placement)
+    }
+    updateHeight()
+    const raf = requestAnimationFrame(() => {
+      updateHeight()
+      const target = pendingFocusRef.current
+      if (target) {
+        pendingFocusRef.current = null
+        const items = getMenuItems()
+        focusMenuItem(target === 'last' ? items[items.length - 1] : items[0])
+      }
+    })
+    const vv = window.visualViewport
+    vv?.addEventListener('resize', updateHeight)
+    vv?.addEventListener('scroll', updateHeight)
+    window.addEventListener('resize', updateHeight)
+    window.addEventListener('orientationchange', updateHeight)
+    return () => {
+      cancelAnimationFrame(raf)
+      vv?.removeEventListener('resize', updateHeight)
+      vv?.removeEventListener('scroll', updateHeight)
+      window.removeEventListener('resize', updateHeight)
+      window.removeEventListener('orientationchange', updateHeight)
+    }
+  }, [open, getMenuLayout, getMenuItems, focusMenuItem])
+
+  const handleTriggerClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (disabled) return
+    if (!open) {
+      // `detail === 0` = ativação por teclado (Enter/Espaço); mouse/toque não move o foco.
+      openMenu(e.detail === 0 ? 'first' : null)
+    } else {
+      setOpen(false)
+    }
+  }
+
+  const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const target = e.key === 'ArrowDown' ? 'first' : 'last'
+    if (!open) {
+      openMenu(target)
+      return
+    }
+    const items = getMenuItems()
+    focusMenuItem(target === 'last' ? items[items.length - 1] : items[0])
+  }
+
+  // Setas/Home/End movem o foco entre os itens (Enter/Espaço ativam o botão
+  // focado nativamente); Escape fecha e devolve o foco ao botão +.
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus()
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return
+    const items = getMenuItems()
+    if (items.length === 0) return
+    e.preventDefault()
+    const currentIndex = items.findIndex((item) => item === document.activeElement)
+    let nextIndex = 0
+    if (e.key === 'End') nextIndex = items.length - 1
+    else if (e.key === 'ArrowDown') nextIndex = currentIndex < 0 ? 0 : (currentIndex + 1) % items.length
+    else if (e.key === 'ArrowUp') nextIndex = currentIndex < 0 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length
+    focusMenuItem(items[nextIndex])
+  }
+
+  // Acima: só o teto de altura (o CSS ancora em `bottom`). Abaixo: troca a
+  // âncora para `top` logo sob o trigger, mantendo o teto calculado.
+  const menuStyle: React.CSSProperties = {}
+  if (menuMaxHeight) menuStyle.maxHeight = `${menuMaxHeight}px`
+  if (menuPlacement === 'below') {
+    menuStyle.top = isMobile ? 'calc(100% + 12px)' : 'calc(100% + 10px)'
+    menuStyle.bottom = 'auto'
+    menuStyle.transformOrigin = 'top left'
+  }
 
   // Fechar ao clicar fora (desktop e mobile)
   useEffect(() => {
@@ -74,11 +254,14 @@ export function PlusActionMenu({
     }
   }, [open])
 
-  // Fechar ao pressionar Escape
+  // Fechar ao pressionar Escape, devolvendo o foco ao botão +
   useEffect(() => {
     if (!open) return
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
@@ -89,9 +272,15 @@ export function PlusActionMenu({
     setFusionMode(!fusionMode)
   }
 
-  const handleToggleWebSearch = (e: React.MouseEvent) => {
+  const handleTogglePersonalMemory = (e: React.MouseEvent) => {
     e.stopPropagation()
-    setWebSearchActive(!webSearchActive)
+    setUsePersonalMemory(!usePersonalMemory)
+  }
+
+  const handleSelectWebSearchMode = (mode: WebSearchMode) => {
+    setWebSearchMode(mode)
+    setOpen(false)
+    triggerRef.current?.focus()
   }
 
   const handleFileClick = () => {
@@ -138,6 +327,8 @@ export function PlusActionMenu({
       className="plus-menu-popover"
       role="menu"
       aria-label={t('chat.plusMenu', { defaultValue: 'Ações e ferramentas' })}
+      style={menuStyle}
+      onKeyDown={handleMenuKeyDown}
     >
       {/* 1. Adicionar fotos e arquivos (ou ao projeto) */}
       <button
@@ -246,34 +437,78 @@ export function PlusActionMenu({
 
       <div className="plus-menu-divider" />
 
-      {/* 4. Busca na web */}
+      {/* 4. Busca na web: modo do turno (automática / neste turno / desligada) */}
+      <div
+        className="plus-menu-websearch-group"
+        role="radiogroup"
+        aria-labelledby="plus-websearch-mode-label"
+      >
+        <div className="plus-menu-websearch-caption" id="plus-websearch-mode-label">
+          {t('chat.webSearchModeLabel', { defaultValue: 'Modo de busca na web' })}
+        </div>
+        {webSearchOptions.map((option) => {
+          const Icon = option.icon
+          const isSelected = webSearchMode === option.mode
+          return (
+            <button
+              key={option.mode}
+              type="button"
+              className={`plus-menu-item touch-target ${isSelected ? 'is-selected' : ''}`}
+              onClick={() => handleSelectWebSearchMode(option.mode)}
+              role="menuitemradio"
+              aria-checked={isSelected}
+              aria-label={option.label}
+            >
+              <span className="plus-menu-item-icon">
+                <Icon size={18} strokeWidth={1.8} />
+              </span>
+              <div className="plus-menu-item-content">
+                <span className="plus-menu-item-label">{option.label}</span>
+                <span className="plus-menu-item-sub">{option.desc}</span>
+              </div>
+              <div className="plus-menu-item-right">
+                {isSelected && (
+                  <Check size={16} className="plus-menu-check" strokeWidth={2.5} />
+                )}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 5. Memória pessoal do turno (uso + extração) */}
       <button
         type="button"
         className="plus-menu-item touch-target"
-        onClick={handleToggleWebSearch}
+        onClick={handleTogglePersonalMemory}
         role="menuitemcheckbox"
-        aria-checked={webSearchActive}
-        aria-label={t('chat.webSearch', { defaultValue: 'Busca na web' })}
+        aria-checked={usePersonalMemory}
+        aria-label={t('chat.usePersonalMemory', { defaultValue: 'Usar memória pessoal' })}
       >
         <span className="plus-menu-item-icon">
-          <Globe size={18} strokeWidth={1.8} />
+          <Brain size={18} strokeWidth={1.8} />
         </span>
         <div className="plus-menu-item-content">
           <span className="plus-menu-item-label">
-            {t('chat.webSearch', { defaultValue: 'Busca na web' })}
+            {t('chat.usePersonalMemory', { defaultValue: 'Usar memória pessoal' })}
           </span>
           <span className="plus-menu-item-sub">
-            {t('chat.webSearchDesc', { defaultValue: 'Consulta a web durante a resposta' })}
+            {t('chat.usePersonalMemoryDesc', {
+              defaultValue: 'Desligar não usa nem extrai memória pessoal neste turno; histórico, anexos e projeto continuam',
+            })}
           </span>
         </div>
         <div className="plus-menu-item-right">
-          {webSearchActive && (
-            <Check size={16} className="plus-menu-check" strokeWidth={2.5} />
-          )}
+          <span
+            className={`nexus-toggle-switch ${usePersonalMemory ? 'active' : ''}`}
+            aria-hidden="true"
+          >
+            <span className="nexus-toggle-thumb" />
+          </span>
         </div>
       </button>
 
-      {/* 5. Modo Fusion (Intermediário / Avançado) */}
+      {/* 6. Modo Fusion (Intermediário / Avançado) */}
       {uiLevel !== 'simple' && (
         <button
           type="button"
@@ -321,6 +556,8 @@ export function PlusActionMenu({
         className="plus-mobile-menu"
         role="menu"
         aria-label={t('chat.plusMenu', { defaultValue: 'Ações e ferramentas' })}
+        style={menuStyle}
+        onKeyDown={handleMenuKeyDown}
       >
         {/* 1. Câmera */}
         <button
@@ -412,32 +649,81 @@ export function PlusActionMenu({
           </span>
         </button>
 
-        {/* 5. Busca na web */}
+        {/* 5. Busca na web: modo do turno (automática / neste turno / desligada) */}
+        <div
+          className="plus-menu-websearch-group"
+          role="radiogroup"
+          aria-labelledby="plus-websearch-mode-label"
+        >
+          <div className="plus-menu-websearch-caption" id="plus-websearch-mode-label">
+            {t('chat.webSearchModeLabel', { defaultValue: 'Modo de busca na web' })}
+          </div>
+          {webSearchOptions.map((option) => {
+            const Icon = option.icon
+            const isSelected = webSearchMode === option.mode
+            return (
+              <button
+                key={option.mode}
+                type="button"
+                className={`plus-mobile-item touch-target ${isSelected ? 'is-selected' : ''}`}
+                onClick={() => handleSelectWebSearchMode(option.mode)}
+                role="menuitemradio"
+                aria-checked={isSelected}
+                aria-label={option.label}
+              >
+                <div
+                  className={`plus-mobile-item-icon-badge ${isSelected && option.mode === 'on' ? 'active-web' : ''}`}
+                >
+                  <Icon size={19} strokeWidth={1.9} />
+                </div>
+                <span className="plus-mobile-item-label">{option.label}</span>
+                {isSelected && (
+                  <div className="plus-mobile-item-right">
+                    <Check size={16} className="plus-menu-check" strokeWidth={2.5} />
+                  </div>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* 6. Memória pessoal do turno (uso + extração) */}
         <button
           type="button"
           className="plus-mobile-item touch-target"
-          onClick={handleToggleWebSearch}
+          onClick={handleTogglePersonalMemory}
           role="menuitemcheckbox"
-          aria-checked={webSearchActive}
-          aria-label={t('chat.webSearch', { defaultValue: 'Busca na web' })}
+          aria-checked={usePersonalMemory}
+          aria-label={`${t('chat.usePersonalMemory', { defaultValue: 'Usar memória pessoal' })}. ${t('chat.usePersonalMemoryDesc', {
+            defaultValue: 'Desligar não usa nem extrai memória pessoal neste turno; histórico, anexos e projeto continuam',
+          })}`}
         >
           <div
-            className={`plus-mobile-item-icon-badge ${webSearchActive ? 'active-web' : ''
-              }`}
+            className={`plus-mobile-item-icon-badge ${usePersonalMemory ? 'active-memory' : ''}`}
           >
-            <Globe size={19} strokeWidth={1.9} />
+            <Brain size={19} strokeWidth={1.9} />
           </div>
-          <span className="plus-mobile-item-label">
-            {t('chat.webSearch', { defaultValue: 'Busca na web' })}
+          <span className="plus-mobile-item-content">
+            <span className="plus-mobile-item-label">
+              {t('chat.usePersonalMemory', { defaultValue: 'Usar memória pessoal' })}
+            </span>
+            <span className="plus-mobile-item-sub">
+              {t('chat.usePersonalMemoryDesc', {
+                defaultValue: 'Desligar não usa nem extrai memória pessoal neste turno; histórico, anexos e projeto continuam',
+              })}
+            </span>
           </span>
-          {webSearchActive && (
-            <div className="plus-mobile-item-right">
-              <Check size={16} className="plus-menu-check" strokeWidth={2.5} />
-            </div>
-          )}
+          <div className="plus-mobile-item-right">
+            <span
+              className={`nexus-toggle-switch ${usePersonalMemory ? 'active' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="nexus-toggle-thumb" />
+            </span>
+          </div>
         </button>
 
-        {/* 6. Modo Fusion (se intermediário/avançado) */}
+        {/* 7. Modo Fusion (se intermediário/avançado) */}
         {uiLevel !== 'simple' && (
           <button
             type="button"
@@ -464,7 +750,7 @@ export function PlusActionMenu({
           </button>
         )}
 
-        {/* 7. Melhorar prompt */}
+        {/* 8. Melhorar prompt */}
         <button
           type="button"
           className="plus-mobile-item touch-target"
@@ -491,9 +777,11 @@ export function PlusActionMenu({
   return (
     <div className="plus-menu-container" ref={menuRef}>
       <button
+        ref={triggerRef}
         type="button"
         className={`composer-plus-btn touch-target ${open ? 'active' : ''}`}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={handleTriggerClick}
+        onKeyDown={handleTriggerKeyDown}
         disabled={disabled}
         aria-expanded={open}
         aria-haspopup="menu"

@@ -172,6 +172,7 @@ async def send_and_persist_error(
     reason: str = "provider_error",
     outcome: Literal["error", "empty", "timeout", "cancelled"] = "error",
     alternative_models_tried: int = 0,
+    memory_eligible: int | None = None,
 ):
     # Log técnico completo para diagnóstico do backend (nunca enviado ao frontend)
     if cascade_history:
@@ -222,6 +223,7 @@ async def send_and_persist_error(
                 model_id=current_model_id or "",
                 provider_id=current_provider_id or "",
                 kind="error",
+                memory_eligible=memory_eligible,
             )
         except Exception as save_err:
             logger.debug("Falha ao persistir mensagem de erro do assistente: %s", save_err)
@@ -375,6 +377,7 @@ async def stream_from_llm(
     request_context: Any | None = None,
     turn_id: str | None = None,
     fallback_requirements: FallbackRequirements | None = None,
+    memory_eligible: int | None = None,
 ) -> tuple[str, str, str] | None:
     """Executa o streaming LLM com failover cascade.
 
@@ -436,6 +439,7 @@ async def stream_from_llm(
             ws, db, conversation_id, message, cascade_history, model, provider,
             turn_id=turn_id, reason=reason, outcome=outcome,
             alternative_models_tried=len(alternative_model_ids_tried),
+            memory_eligible=memory_eligible,
         )
 
     def can_retry() -> bool:
@@ -1644,6 +1648,7 @@ async def resolve_and_stream(
     turn_id: str | None = None,
     fallback_requirements: FallbackRequirements | None = None,
     cache_response: bool = True,
+    memory_eligible: int | None = None,
 ) -> tuple[str, "CacheHit | None", str, str] | None:
     """Fluxo completo: tenta cache, depois LLM com failover.
 
@@ -1665,6 +1670,7 @@ async def resolve_and_stream(
         reasoning_effort=reasoning_effort,
         request_context=request_context,
         turn_id=turn_id,
+        memory_eligible=memory_eligible,
         **({"fallback_requirements": fallback_requirements} if fallback_requirements else {}),
     )
     if result is None:

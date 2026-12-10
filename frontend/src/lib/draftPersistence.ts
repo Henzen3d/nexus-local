@@ -1,4 +1,5 @@
 import type { Attachment, ChatRequest, TurnStatusResponse } from '../types'
+import { resolveUsePersonalMemory } from './personalMemory.ts'
 
 export interface ComposerDraft {
   text: string
@@ -225,6 +226,8 @@ export interface ReconciledTurnAction {
   status: PendingTurnSnapshot['status']
   partialContent: string
   errorMessage?: string | null
+  /** Escolha efetiva: servidor explícito vence o snapshot; legado sem valor usa o snapshot ou o padrão ligado. */
+  useMemory: boolean
 }
 
 export function reconcilePendingTurnWithServer(
@@ -232,6 +235,7 @@ export function reconcilePendingTurnWithServer(
   serverStatus: TurnStatusResponse | null,
 ): ReconciledTurnAction {
   const localPartial = snapshot.partialContent || ''
+  const useMemory = resolveUsePersonalMemory(serverStatus, snapshot.request)
   if (!serverStatus || !serverStatus.found || serverStatus.status === 'unknown') {
     return {
       action: 'show_incomplete',
@@ -239,6 +243,7 @@ export function reconcilePendingTurnWithServer(
       status: snapshot.status === 'stopped' ? 'stopped' : 'incomplete',
       partialContent: localPartial,
       errorMessage: snapshot.errorMessage ?? null,
+      useMemory,
     }
   }
 
@@ -255,6 +260,7 @@ export function reconcilePendingTurnWithServer(
       status: 'streaming',
       partialContent: bestPartial,
       errorMessage: null,
+      useMemory,
     }
   }
 
@@ -273,5 +279,6 @@ export function reconcilePendingTurnWithServer(
     status: mappedStatus,
     partialContent: bestPartial,
     errorMessage: serverStatus.error_message ?? snapshot.errorMessage ?? null,
+    useMemory,
   }
 }

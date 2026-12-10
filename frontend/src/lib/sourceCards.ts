@@ -34,6 +34,56 @@ export function normalizeComparableUrl(raw: string): string {
 
 const SOURCES_HEADING = /^(?:fontes(?:[ \t]+(?:de informação|consultadas|utilizadas|citadas|e referências))?|referências|sources|references|fuentes(?:[ \t]+consultadas)?|referencias)$/iu
 
+/**
+ * Mapa índice efetivo → URL canônica, com o mesmo campo do SourceShelf
+ * (`source.index ?? posição+1`). O primeiro índice vence em duplicatas.
+ * Usado pelo componente de link do parser Markdown (ver citationLink.ts):
+ * só links que o parser já reconheceu são vinculados — código (fence,
+ * indentado ou inline) e texto puro nunca chegam aqui como link.
+ */
+export function buildCitationUrlMap(
+  sources?: WebSearchSource[] | null,
+): Map<number, string> {
+  const byIndex = new Map<number, string>()
+  if (!sources) return byIndex
+  sources.forEach((source, idx) => {
+    if (!source || typeof source.url !== 'string' || !source.url) return
+    const effective = source.index ?? idx + 1
+    if (Number.isSafeInteger(effective) && effective > 0 && !byIndex.has(effective)) {
+      byIndex.set(effective, source.url)
+    }
+  })
+  return byIndex
+}
+
+const CITATION_LABEL_RE = /^(\d{1,6})$/
+
+/**
+ * Índice numérico quando o conteúdo do link é exatamente um número.
+ * No nó do parser, `[n](url)` chega como texto `n` (os colchetes são a
+ * sintaxe do link e são consumidos); o componente de vínculo restaura os
+ * colchetes ao desenhar `[n]`. Conteúdo fragmentado em strings/números é
+ * juntado; qualquer outro conteúdo não é citação inline e retorna null.
+ */
+export function citationIndexFromChildren(children: unknown): number | null {
+  let text: string | null = null
+  if (typeof children === 'string') {
+    text = children
+  } else if (typeof children === 'number') {
+    text = String(children)
+  } else if (
+    Array.isArray(children)
+    && children.every((child) => typeof child === 'string' || typeof child === 'number')
+  ) {
+    text = children.join('')
+  }
+  if (text === null) return null
+  const match = CITATION_LABEL_RE.exec(text)
+  if (!match) return null
+  const index = Number(match[1])
+  return Number.isSafeInteger(index) ? index : null
+}
+
 function sourceSectionEntry(line: string): string | null {
   if (/^\s/.test(line)) return null
   let heading = line.trimEnd().replace(/^#{1,6}[ \t]+/, '').replace(/[ \t]+#+$/, '')

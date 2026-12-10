@@ -107,3 +107,6 @@ backend/storage/project_files/*
 
 # Task tracking (agente interno)
 melhorias/TASK_ATUAL.md
+
+# ── Saída local do runner Meta-Harness (etapa 01): evidência não rastreada ────
+meta-harness-out/

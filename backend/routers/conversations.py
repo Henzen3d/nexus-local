@@ -195,6 +195,8 @@ async def get_turn_status(
                     status_val = "completed"
                     asst_id = candidate_id
 
+        memory_enabled_raw = state.get("memory_enabled")
+        memory_enabled = None if memory_enabled_raw is None else bool(memory_enabled_raw)
         return {
             "found": True,
             "request_id": state["request_id"],
@@ -208,6 +210,10 @@ async def get_turn_status(
             "provider_id": state.get("provider_id"),
             "error_message": state.get("error_message"),
             "updated_at": state.get("updated_at"),
+            "web_search_mode": state.get("web_search_mode"),
+            # Escolha do primeiro aceite (false preservado; null = legado).
+            "use_memory": memory_enabled,
+            "memory_enabled": memory_enabled,
         }
     finally:
         await db.close()
@@ -411,9 +417,80 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
             mem_used_val = _loads(m[18]) if len(m) > 18 else None
             proj_sources_raw = _loads(m[21]) if len(m) > 21 else None
             proj_sources_val = None
+            conv_project_id = conv[9] if len(conv) > 9 else None
+
+            # Etapa 03 item 4: em mensagens antigas, a proveniência só é
+            # exibida quando o item entrou no contexto final E o usuário
+            # ainda tem acesso à fonte. Fato de outro usuário, fato de outro
+            # projeto (snapshot ou estado atual) é ocultado; fato excluído/
+            # inativo perde as ações e ganha `revision_removed` (o snapshot
+            # histórico permanece legível); conversa de origem inacessível
+            # perde o link (`source_available=False`). Sem metadados (null)
+            # nada muda — mensagens legadas seguem como antes.
+            validated_memory_val = None
+            if isinstance(mem_used_val, list):
+                validated_memory = []
+                for entry in mem_used_val:
+                    if not isinstance(entry, dict):
+                        continue
+                    mem_copy = dict(entry)
+                    if (
+                        mem_copy.get("scope") == "project"
+                        and mem_copy.get("project_id")
+                        and mem_copy.get("project_id") != conv_project_id
+                    ):
+                        continue
+                    fact_id = mem_copy.get("id")
+                    if fact_id:
+                        fact_row = None
+                        try:
+                            async with db.execute(
+                                "SELECT user_id, is_active, status, scope, project_id FROM user_memory WHERE id = ?",
+                                (fact_id,),
+                            ) as fact_cur:
+                                fact_row = await fact_cur.fetchone()
+                        except Exception:
+                            try:
+                                async with db.execute(
+                                    "SELECT user_id, is_active FROM user_memory WHERE id = ?",
+                                    (fact_id,),
+                                ) as fact_cur:
+                                    legacy_row = await fact_cur.fetchone()
+                                fact_row = (
+                                    (legacy_row[0], legacy_row[1], "active", None, None)
+                                    if legacy_row
+                                    else None
+                                )
+                            except Exception:
+                                fact_row = None
+                        if fact_row is not None:
+                            if fact_row[0] != current_user["id"]:
+                                continue
+                            fact_scope = fact_row[3] if len(fact_row) > 3 else None
+                            fact_project_id = fact_row[4] if len(fact_row) > 4 else None
+                            if fact_scope == "project" and fact_project_id and fact_project_id != conv_project_id:
+                                continue
+                            fact_active = int(fact_row[1] or 0) == 1 and str(
+                                fact_row[2] or "active"
+                            ) == "active"
+                            if not fact_active:
+                                mem_copy["revision_removed"] = True
+                        else:
+                            mem_copy["revision_removed"] = True
+                    source_conv_id = mem_copy.get("source_conv_id")
+                    if source_conv_id:
+                        async with db.execute(
+                            "SELECT user_id FROM conversations WHERE id = ?",
+                            (source_conv_id,),
+                        ) as sc_cur:
+                            sc_row = await sc_cur.fetchone()
+                        if not sc_row or sc_row[0] != current_user["id"]:
+                            mem_copy["source_available"] = False
+                    validated_memory.append(mem_copy)
+                validated_memory_val = validated_memory
+
             if isinstance(proj_sources_raw, list):
                 validated_sources = []
-                conv_project_id = conv[9] if len(conv) > 9 else None
                 for src in proj_sources_raw:
                     if not isinstance(src, dict):
                         continue
@@ -424,23 +501,54 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
                             (src_copy["conversation_id"],),
                         ) as c_cur:
                             c_row = await c_cur.fetchone()
-                        if not c_row or c_row[0] != current_user["id"] or (conv_project_id and c_row[1] != conv_project_id):
+                        if not c_row or c_row[0] != current_user["id"] or c_row[1] != conv_project_id:
                             continue
+                        source_message_id = src_copy.get("message_id")
+                        if source_message_id:
+                            async with db.execute(
+                                "SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?",
+                                (source_message_id, src_copy["conversation_id"]),
+                            ) as sm_cur:
+                                if not await sm_cur.fetchone():
+                                    continue
                     elif src_copy.get("kind") == "file" and src_copy.get("file_id"):
-                        async with db.execute(
-                            "SELECT active_version_id FROM project_files WHERE id = ?",
-                            (src_copy["file_id"],),
-                        ) as f_cur:
-                            f_row = await f_cur.fetchone()
+                        f_row = None
+                        try:
+                            async with db.execute(
+                                """SELECT pf.active_version_id, pf.project_id, p.user_id
+                                   FROM project_files pf
+                                   LEFT JOIN projects p ON p.id = pf.project_id
+                                   WHERE pf.id = ?""",
+                                (src_copy["file_id"],),
+                            ) as f_cur:
+                                f_row = await f_cur.fetchone()
+                        except Exception:
+                            async with db.execute(
+                                "SELECT active_version_id FROM project_files WHERE id = ?",
+                                (src_copy["file_id"],),
+                            ) as f_cur:
+                                legacy_f_row = await f_cur.fetchone()
+                            f_row = (
+                                (legacy_f_row[0], None, current_user["id"])
+                                if legacy_f_row
+                                else None
+                            )
                         if not f_row:
                             src_copy["revision_removed"] = True
-                        elif src_copy.get("version_id") and f_row[0] and f_row[0] != src_copy["version_id"]:
-                            async with db.execute(
-                                "SELECT 1 FROM project_file_versions WHERE id = ?",
-                                (src_copy["version_id"],),
-                            ) as v_cur:
-                                if not await v_cur.fetchone():
-                                    src_copy["revision_removed"] = True
+                        else:
+                            # Arquivo movido para outro projeto ou de outro
+                            # usuário não é mais fonte acessível desta conversa.
+                            if len(f_row) > 2 and f_row[2] != current_user["id"]:
+                                continue
+                            if len(f_row) > 1 and f_row[1] and f_row[1] != conv_project_id:
+                                continue
+                            if src_copy.get("version_id") and f_row[0] and f_row[0] != src_copy["version_id"]:
+                                async with db.execute(
+                                    "SELECT 1 FROM project_file_versions WHERE id = ?",
+                                    (src_copy["version_id"],),
+                                ) as v_cur:
+                                    if not await v_cur.fetchone():
+                                        src_copy["revision_removed"] = True
                     validated_sources.append(src_copy)
                 proj_sources_val = validated_sources
 
@@ -459,7 +567,7 @@ async def get_conversation(conversation_id: str, current_user: dict = Depends(ge
                 "relay_model": m[9],
                 "relay_status": m[19] if len(m) > 19 else None,
                 "turn_status": m[20] if len(m) > 20 else None,
-                "memory_used": mem_used_val if isinstance(mem_used_val, list) else None,
+                "memory_used": validated_memory_val,
                 "project_sources": proj_sources_val,
                 "artifacts": msg_artifacts.get(m[0], []),
                 "attachments": msg_attachments.get(m[0], []),

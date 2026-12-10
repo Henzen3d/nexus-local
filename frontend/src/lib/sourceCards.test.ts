@@ -1,11 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import React from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   sourceHost,
   pageCountKey,
   stripDuplicateTrailingSources,
   normalizeComparableUrl,
+  buildCitationUrlMap,
+  citationIndexFromChildren,
 } from './sourceCards.ts'
+import { createCitationLinkComponent } from './citationLink.ts'
 import type { WebSearchSource } from '../types.ts'
 
 test('sourceHost extracts domain correctly', () => {
@@ -160,4 +167,125 @@ test('stripDuplicateTrailingSources preserves code blocks and removes only a cit
   }
   const indentedCode = 'Texto.\n\nFontes:\n\n    https://site.org/a'
   assert.equal(stripDuplicateTrailingSources(indentedCode, sources), indentedCode)
+})
+
+function renderWithCitationLinks(
+  markdown: string,
+  sources?: WebSearchSource[] | null,
+): string {
+  return renderToStaticMarkup(React.createElement(
+    ReactMarkdown,
+    {
+      remarkPlugins: [remarkGfm],
+      components: { a: createCitationLinkComponent(sources) },
+    },
+    markdown,
+  ))
+}
+
+function anchorCount(html: string): number {
+  return (html.match(/<a\s/g) ?? []).length
+}
+
+test('buildCitationUrlMap uses the effective index like SourceShelf (index field, then position)', () => {
+  const map = buildCitationUrlMap([
+    { index: 5, title: 'Cinco', url: 'https://example.org/cinco' },
+    { title: 'Sem índice', url: 'https://example.org/posicao-2' },
+  ])
+  assert.equal(map.get(5), 'https://example.org/cinco')
+  assert.equal(map.get(2), 'https://example.org/posicao-2')
+  assert.equal(map.has(1), false)
+  assert.equal(buildCitationUrlMap([]).size, 0)
+  assert.equal(buildCitationUrlMap(null).size, 0)
+})
+
+test('citationIndexFromChildren only accepts an exact numeric link label', () => {
+  // No nó do parser, [12](url) chega como texto "12" (colchetes são sintaxe).
+  assert.equal(citationIndexFromChildren('12'), 12)
+  assert.equal(citationIndexFromChildren(['1', 2]), 12)
+  assert.equal(citationIndexFromChildren(3), 3)
+  assert.equal(citationIndexFromChildren('Fonte'), null)
+  assert.equal(citationIndexFromChildren('[1]'), null)
+  assert.equal(citationIndexFromChildren('1 texto'), null)
+  assert.equal(citationIndexFromChildren([React.createElement('strong', null, '1')]), null)
+  assert.equal(citationIndexFromChildren(undefined), null)
+})
+
+test('citation links bind to the canonical URL via the markdown parser, replacing a parenthesized URL whole', () => {
+  const sources: WebSearchSource[] = [
+    { index: 1, title: 'Fonte 1', url: 'https://example.org/um_(1)' },
+    { index: 2, title: 'Fonte 2', url: 'https://example.org/dois' },
+  ]
+  // A URL errada tem parênteses balanceados: o parser a entrega inteira no
+  // href e a canônica a substitui por completo (sem resíduo após o 1º `)`).
+  const html = renderWithCitationLinks(
+    'Fato [1](https://errada.example/a_(b)) e inválido [9](https://example.org/um).',
+    sources,
+  )
+  assert.ok(html.includes('href="https://example.org/um_(1)"'), html)
+  assert.ok(html.includes('>[1]</a>'), html)
+  assert.ok(!html.includes('errada.example'), html)
+  assert.equal(anchorCount(html), 1, html) // [9] inválido ficou sem link
+  assert.ok(html.includes('[9]'), html)
+})
+
+test('citation links resolve by stored index and position; invalid index loses the link', () => {
+  const sources: WebSearchSource[] = [
+    { index: 5, title: 'Cinco', url: 'https://example.org/cinco' },
+    { title: 'Sem índice', url: 'https://example.org/posicao-2' },
+  ]
+  const html = renderWithCitationLinks(
+    'A [5](https://x.example/) B [2](https://y.example/) C [1](https://z.example/)',
+    sources,
+  )
+  assert.ok(html.includes('href="https://example.org/cinco"'), html)
+  assert.ok(html.includes('href="https://example.org/posicao-2"'), html)
+  assert.ok(!html.includes('x.example') && !html.includes('y.example') && !html.includes('z.example'), html)
+  assert.equal(anchorCount(html), 2, html)
+  assert.ok(html.includes('[1]'), html)
+})
+
+test('parser citation binding preserves fenced, indented and inline code plus common numbers', () => {
+  const sources: WebSearchSource[] = [
+    { index: 1, title: 'Fonte 1', url: 'https://example.org/um' },
+  ]
+  const markdown = [
+    '```md',
+    '[1](https://code.example/fenced_(x))',
+    '```',
+    '',
+    '    [1](https://code.example/indented)',
+    '',
+    'Inline `[1](https://code.example/inline)` e número comum 42.',
+  ].join('\n')
+  const html = renderWithCitationLinks(markdown, sources)
+  // Código nunca vira nó de link: o exemplo permanece como texto, sem href.
+  assert.ok(html.includes('https://code.example/fenced_(x)'), html)
+  assert.ok(html.includes('https://code.example/indented'), html)
+  assert.ok(html.includes('https://code.example/inline'), html)
+  assert.ok(!html.includes('href="https://example.org/um"'), html)
+  assert.equal(anchorCount(html), 0, html)
+  assert.ok(html.includes('42'), html)
+})
+
+test('non-citation links and plain [n] text pass through; without sources links stay untouched', () => {
+  const sources: WebSearchSource[] = [
+    { index: 1, title: 'Fonte 1', url: 'https://example.org/um' },
+  ]
+  const html = renderWithCitationLinks(
+    'Veja [Fonte](https://example.org/fonte) e o marcador puro [1] e o valor 42.',
+    sources,
+  )
+  assert.ok(html.includes('href="https://example.org/fonte"'), html)
+  assert.ok(html.includes('>Fonte</a>'), html)
+  assert.equal(anchorCount(html), 1, html) // [1] puro (sem parênteses) não é link do parser
+  assert.ok(html.includes('[1]'), html)
+
+  const untouched = renderWithCitationLinks(
+    'Fato [1](https://example.org/um) e [9](https://example.org/nove).',
+    [],
+  )
+  assert.ok(untouched.includes('href="https://example.org/um"'), untouched)
+  assert.ok(untouched.includes('href="https://example.org/nove"'), untouched)
+  assert.equal(anchorCount(untouched), 2, untouched)
 })

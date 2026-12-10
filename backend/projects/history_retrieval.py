@@ -183,6 +183,10 @@ async def fetch_sibling_user_questions(
         "m.role = 'user'",
         "m.content IS NOT NULL",
         "TRIM(m.content) != ''",
+        # Etapa 03: pergunta de turno sem memória pessoal não é listada como
+        # contexto aprendido em conversas irmãs.
+        "COALESCE(m.memory_eligible, 1) <> 0",
+        "COALESCE(m.kind, '') <> 'proactive'",
     ]
     params: list[Any] = [project_id]
 
@@ -393,7 +397,9 @@ async def get_sibling_chat_coverage(
                 FROM messages m
                 JOIN conversations c ON c.id = m.conversation_id
                 JOIN projects p ON p.id = c.project_id
-                WHERE {where_sql} AND m.role = 'user' AND TRIM(COALESCE(m.content, '')) != ''""",
+                WHERE {where_sql} AND m.role = 'user' AND TRIM(COALESCE(m.content, '')) != ''
+                  AND COALESCE(m.memory_eligible, 1) <> 0
+                  AND COALESCE(m.kind, '') <> 'proactive'""",
             params,
         ) as cur:
             eligible_msgs = int((await cur.fetchone())[0] or 0)
@@ -404,7 +410,13 @@ async def get_sibling_chat_coverage(
                 FROM chat_chunks cc
                 JOIN conversations c ON c.id = cc.chat_session_id
                 JOIN projects p ON p.id = c.project_id
-                WHERE {where_sql} AND c.project_id = cc.project_id AND cc.user_message_id IS NOT NULL""",
+                LEFT JOIN messages um ON um.id = cc.user_message_id
+                LEFT JOIN messages am ON am.id = cc.assistant_message_id
+                WHERE {where_sql} AND c.project_id = cc.project_id AND cc.user_message_id IS NOT NULL
+                  AND COALESCE(um.memory_eligible, 1) <> 0
+                  AND COALESCE(am.memory_eligible, 1) <> 0
+                  AND COALESCE(um.kind, '') <> 'proactive'
+                  AND COALESCE(am.kind, '') <> 'proactive'""",
             params,
         ) as cur:
             row = await cur.fetchone()
@@ -450,6 +462,9 @@ async def search_chat_messages_fallback(
         "p.archived = 0",
         "m.content IS NOT NULL",
         "TRIM(m.content) != ''",
+        # Etapa 03: fallback lexical não ressuscita turno sem memória pessoal.
+        "COALESCE(m.memory_eligible, 1) <> 0",
+        "COALESCE(m.kind, '') <> 'proactive'",
     ]
     params: list[Any] = [project_id]
     if user_id is not None:

@@ -44,7 +44,8 @@ async def test_send_and_persist_error(tmp_path):
             provider TEXT,
             relay_used INTEGER DEFAULT 0,
             relay_model TEXT,
-            kind TEXT DEFAULT 'normal'
+            kind TEXT DEFAULT 'normal',
+            memory_eligible INTEGER DEFAULT 1
         );
         INSERT INTO conversations (id, title, user_id) VALUES ('conv-123', 'Café', 'user-1');
         """

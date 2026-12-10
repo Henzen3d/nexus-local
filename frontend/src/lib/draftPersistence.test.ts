@@ -119,6 +119,86 @@ test('reconcilePendingTurnWithServer recarrega quando turno concluiu no servidor
   assert.equal(loadPendingTurn('u1', st), null)
 })
 
+test('pendingTurn persistido preserva web_search_mode=off para o retry pós-reload', () => {
+  const st = createMemoryStorage()
+  const snap: PendingTurnSnapshot = {
+    request: makeReq({ web_search_mode: 'off', web_search: false }),
+    conversationId: 'conv-1',
+    projectId: null,
+    status: 'failed',
+    partialContent: '',
+    updatedAt: Date.now(),
+  }
+  savePendingTurn('u1', snap, st)
+  const loaded = loadPendingTurn('u1', st)
+  assert.equal(loaded?.request.web_search_mode, 'off')
+  assert.equal(loaded?.request.web_search, false)
+  assert.equal(loaded?.request.request_id, snap.request.request_id)
+})
+
+test('pendingTurn persistido preserva use_memory=false para o retry pós-reload', () => {
+  const st = createMemoryStorage()
+  const snap: PendingTurnSnapshot = {
+    request: makeReq({ use_memory: false }),
+    conversationId: 'conv-1',
+    projectId: null,
+    status: 'failed',
+    partialContent: '',
+    updatedAt: Date.now(),
+  }
+  savePendingTurn('u1', snap, st)
+  const loaded = loadPendingTurn('u1', st)
+  assert.equal(loaded?.request.use_memory, false)
+  assert.equal(loaded?.request.request_id, snap.request.request_id)
+})
+
+test('reconciliação: servidor desligado vence snapshot ligado; null legado mantém o snapshot', () => {
+  const snap: PendingTurnSnapshot = {
+    request: makeReq({ use_memory: true }),
+    conversationId: 'conv-1',
+    projectId: null,
+    status: 'failed',
+    partialContent: '',
+    updatedAt: Date.now(),
+  }
+
+  const serverOff = reconcilePendingTurnWithServer(snap, {
+    found: true,
+    request_id: 'turn-req-123',
+    status: 'failed',
+    conversation_id: 'conv-1',
+    partial_content: '',
+    use_memory: false,
+    memory_enabled: false,
+  })
+  assert.equal(serverOff.useMemory, false)
+
+  const legacyNull = reconcilePendingTurnWithServer(snap, {
+    found: true,
+    request_id: 'turn-req-123',
+    status: 'failed',
+    conversation_id: 'conv-1',
+    partial_content: '',
+    use_memory: null,
+    memory_enabled: null,
+  })
+  assert.equal(legacyNull.useMemory, true)
+
+  const snapOff: PendingTurnSnapshot = { ...snap, request: makeReq({ use_memory: false }) }
+  const legacyKeepsSnapshotOff = reconcilePendingTurnWithServer(snapOff, {
+    found: true,
+    request_id: 'turn-req-123',
+    status: 'failed',
+    conversation_id: 'conv-1',
+    partial_content: '',
+    use_memory: null,
+  })
+  assert.equal(legacyKeepsSnapshotOff.useMemory, false)
+
+  const notFound = reconcilePendingTurnWithServer(snapOff, null)
+  assert.equal(notFound.useMemory, false)
+})
+
 test('reconcilePendingTurnWithServer mapeia accepted/streaming para status streaming ate concluir', () => {
   const snap: PendingTurnSnapshot = {
     request: makeReq({ conversation_id: 'conv-bg' }),

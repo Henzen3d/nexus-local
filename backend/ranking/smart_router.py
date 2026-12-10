@@ -185,7 +185,7 @@ _RE_MATH = re.compile(
     re.IGNORECASE,
 )
 
-# Sinais Triviais / Rápidos (PT + EN)
+# Sinais Triviais / Rápidos (PT + EN + ES — ES apenas saudações completas)
 _RE_TRIVIAL_SHORT = re.compile(
     r"^(oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|valeu|obrigad[oa]|tchau|"
     r"ok|beleza|sim|n[aã]o|como\s+vai|tudo\s+bem|e\s+a[ií]|obrigado\s+pela\s+ajuda|"
@@ -193,7 +193,10 @@ _RE_TRIVIAL_SHORT = re.compile(
     r"ol[aá][,\s]+(bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|como\s+vai)|"
     r"oi[,\s]+(bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|como\s+vai)|"
     r"hi|hello|hey|thanks|thank\s+you|good\s+(morning|afternoon|evening|night)|bye|yes|no|"
-    r"hi[,\s]+(there|everyone|good\s+morning)|hello[,\s]+(there|good\s+morning))[!\?\.\s]*$",
+    r"hi[,\s]+(there|everyone|good\s+morning)|hello[,\s]+(there|good\s+morning)|"
+    r"¡?hola|¡?hola[,\s]+(¿?qu[eé]\s+tal|¿?c[oó]mo\s+(va|est[aá]s)|"
+    r"buenos\s+d[ií]as|buenas\s+(tardes|noches))|"
+    r"buenos\s+d[ií]as|buenas\s+(tardes|noches))[!\?\.\s]*$",
     re.IGNORECASE,
 )
 

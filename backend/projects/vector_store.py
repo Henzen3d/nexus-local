@@ -241,6 +241,13 @@ async def search_chat_chunks(
         "cc.project_id = c.project_id",
         "p.archived = 0",
         "cc.embedding IS NOT NULL",
+        # Etapa 03: chunks de turnos sem memória pessoal (ou proativos) não
+        # voltam como contexto aprendido do projeto. Fonte ausente (chunk
+        # legado) segue visível via COALESCE em LEFT JOIN.
+        "COALESCE(um.memory_eligible, 1) <> 0",
+        "COALESCE(am.memory_eligible, 1) <> 0",
+        "COALESCE(um.kind, '') <> 'proactive'",
+        "COALESCE(am.kind, '') <> 'proactive'",
     ]
     params: list[Any] = [project_id]
     if user_id is not None:
@@ -256,13 +263,40 @@ async def search_chat_chunks(
         FROM chat_chunks cc
         JOIN conversations c ON c.id = cc.chat_session_id
         JOIN projects p ON p.id = c.project_id
+        LEFT JOIN messages um ON um.id = cc.user_message_id
+        LEFT JOIN messages am ON am.id = cc.assistant_message_id
         WHERE {' AND '.join(where_clauses)}
     """
 
-    async with aiosqlite.connect(DB_PATH) as db:
-        db.row_factory = aiosqlite.Row
-        async with db.execute(sql, params) as cur:
-            rows = await cur.fetchall()
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(sql, params) as cur:
+                rows = await cur.fetchall()
+    except Exception as exc:
+        # Esquemas legados sem memory_eligible/kind: mantém a recuperação antiga.
+        if not any(
+            token in str(exc).lower()
+            for token in ("memory_eligible", "kind", "no such column")
+        ):
+            raise
+        legacy_clauses = [
+            c
+            for c in where_clauses
+            if "memory_eligible" not in c and ".kind" not in c
+        ]
+        legacy_sql = f"""
+            SELECT cc.id, cc.chat_session_id, cc.chunk_text, cc.role, cc.embedding, cc.created_at,
+                   cc.user_message_id, cc.assistant_message_id, c.title AS conversation_title
+            FROM chat_chunks cc
+            JOIN conversations c ON c.id = cc.chat_session_id
+            JOIN projects p ON p.id = c.project_id
+            WHERE {' AND '.join(legacy_clauses)}
+        """
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(legacy_sql, params) as cur:
+                rows = await cur.fetchall()
 
     scored: list[dict] = []
     for r in rows:

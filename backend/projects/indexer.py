@@ -41,6 +41,38 @@ _indexing_lock = asyncio.Lock()
 _indexing_keys: set[str] = set()
 
 
+async def _turn_learning_blocked(
+    db: aiosqlite.Connection,
+    conversation_id: str,
+    user_message_id: Optional[str] = None,
+    assistant_message_id: Optional[str] = None,
+) -> bool:
+    """True se o turno foi registrado sem memória pessoal (etapa 03).
+
+    `messages.memory_eligible=0` (ou entrega proativa) impede o turno de virar
+    contexto aprendido do projeto. Sem linhas/colunas (esquemas legados ou
+    chamadas diretas sem mensagens persistidas), o comportamento antigo vale.
+    """
+    ids = [mid for mid in (user_message_id, assistant_message_id) if mid]
+    if not ids:
+        return False
+    placeholders = ",".join("?" for _ in ids)
+    try:
+        async with db.execute(
+            f"""SELECT COALESCE(memory_eligible, 1), COALESCE(kind, '')
+                FROM messages
+                WHERE conversation_id = ? AND id IN ({placeholders})""",
+            (conversation_id, *ids),
+        ) as cur:
+            rows = await cur.fetchall()
+    except Exception:
+        return False
+    return any(
+        (1 if r[0] is None else int(r[0])) == 0 or str(r[1] or "") == "proactive"
+        for r in rows
+    )
+
+
 async def _set_file_status(file_id: str, status: str, error: Optional[str] = None) -> None:
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
@@ -401,6 +433,16 @@ async def index_chat_turn(
     content_hash = hashlib.sha256(pair.encode("utf-8")).hexdigest()
 
     async with aiosqlite.connect(DB_PATH) as db:
+        if await _turn_learning_blocked(
+            db, conversation_id, user_message_id, assistant_message_id
+        ):
+            if user_message_id:
+                await db.execute(
+                    "DELETE FROM chat_chunks WHERE chat_session_id = ? AND user_message_id = ? AND project_id = ?",
+                    (conversation_id, user_message_id, project_id),
+                )
+                await db.commit()
+            return None
         if user_message_id:
             async with db.execute(
                 """SELECT id, content_hash FROM chat_chunks
@@ -464,6 +506,7 @@ async def repair_project_chat_index(
     removed_stale = 0
     indexed_turns = 0
     skipped_existing = 0
+    skipped_ineligible = 0
 
     async with aiosqlite.connect(db_path) as db:
         db.row_factory = aiosqlite.Row
@@ -498,15 +541,41 @@ async def repair_project_chat_index(
             conv_ids = [r["id"] for r in await c_cur.fetchall()]
 
         for conv_id in conv_ids:
-            async with db.execute(
-                """SELECT id, role, content
-                   FROM messages
-                   WHERE conversation_id = ? AND content IS NOT NULL AND TRIM(content) != ''
-                   ORDER BY created_at ASC, rowid ASC
-                   LIMIT ?""",
-                (conv_id, batch_limit),
-            ) as m_cur:
-                msg_rows = await m_cur.fetchall()
+            try:
+                async with db.execute(
+                    """SELECT id, role, content,
+                              COALESCE(memory_eligible, 1) AS memory_eligible,
+                              COALESCE(kind, '') AS kind
+                       FROM messages
+                       WHERE conversation_id = ? AND content IS NOT NULL AND TRIM(content) != ''
+                       ORDER BY created_at ASC, rowid ASC
+                       LIMIT ?""",
+                    (conv_id, batch_limit),
+                ) as m_cur:
+                    msg_rows = await m_cur.fetchall()
+            except Exception:
+                async with db.execute(
+                    """SELECT id, role, content
+                       FROM messages
+                       WHERE conversation_id = ? AND content IS NOT NULL AND TRIM(content) != ''
+                       ORDER BY created_at ASC, rowid ASC
+                       LIMIT ?""",
+                    (conv_id, batch_limit),
+                ) as m_cur:
+                    msg_rows = await m_cur.fetchall()
+            blocked_by_id = {
+                str(r["id"]): (
+                    (1 if r["memory_eligible"] is None else int(r["memory_eligible"])) == 0
+                    if "memory_eligible" in r.keys()
+                    else False
+                )
+                or (
+                    str(r["kind"] or "") == "proactive"
+                    if "kind" in r.keys()
+                    else False
+                )
+                for r in msg_rows
+            }
 
             # Emparelha turno a turno dentro desta conversa (inclusive pergunta sem resposta)
             turns: list[tuple[str, str, Optional[str], str, int]] = []
@@ -528,6 +597,14 @@ async def repair_project_chat_index(
                 turns.append((pending_user[0], pending_user[1], None, "", t_idx))
 
             for u_id, u_txt, a_id, a_txt, turn_no in turns:
+                if blocked_by_id.get(str(u_id)) or (a_id and blocked_by_id.get(str(a_id))):
+                    cur = await db.execute(
+                        "DELETE FROM chat_chunks WHERE chat_session_id = ? AND user_message_id = ?",
+                        (conv_id, u_id),
+                    )
+                    removed_stale += cur.rowcount or 0
+                    skipped_ineligible += 1
+                    continue
                 pair = f"Pergunta: {u_txt}\nResposta: {a_txt}" if a_txt else f"Pergunta: {u_txt}"
                 segments = chunk_text(pair, file_type="chat", chunk_size=2000, overlap=150) or [pair]
                 content_hash = hashlib.sha256(pair.encode("utf-8")).hexdigest()
@@ -577,6 +654,7 @@ async def repair_project_chat_index(
         "removed_stale": removed_stale,
         "indexed_turns": indexed_turns,
         "skipped_existing": skipped_existing,
+        "skipped_ineligible": skipped_ineligible,
     }
 
 

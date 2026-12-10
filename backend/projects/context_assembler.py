@@ -408,20 +408,44 @@ async def _load_relevant_task_progress(
                 verified_id: Optional[str] = None
                 if msg_ids:
                     placeholders = ",".join("?" for _ in msg_ids)
-                    async with db.execute(
-                        f"SELECT id FROM messages WHERE conversation_id = ? AND id IN ({placeholders}) LIMIT 1",
-                        [row["conversation_id"], *msg_ids],
-                    ) as mcur:
-                        mrow = await mcur.fetchone()
-                    if not mrow:
+                    try:
+                        async with db.execute(
+                            f"""SELECT id, COALESCE(memory_eligible, 1), COALESCE(kind, '')
+                                FROM messages
+                                WHERE conversation_id = ? AND id IN ({placeholders})""",
+                            [row["conversation_id"], *msg_ids],
+                        ) as mcur:
+                            eligible_rows = [
+                                str(r[0])
+                                for r in await mcur.fetchall()
+                                if (1 if r[1] is None else int(r[1])) != 0 and str(r[2] or "") != "proactive"
+                            ]
+                    except Exception:
+                        async with db.execute(
+                            f"SELECT id FROM messages WHERE conversation_id = ? AND id IN ({placeholders}) LIMIT 1",
+                            [row["conversation_id"], *msg_ids],
+                        ) as mcur:
+                            mrow = await mcur.fetchone()
+                        eligible_rows = [str(mrow[0])] if mrow else []
+                    if not eligible_rows:
                         continue
-                    verified_id = str(mrow[0])
+                    verified_id = eligible_rows[0]
                 else:
-                    async with db.execute(
-                        "SELECT id FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
-                        (row["conversation_id"],),
-                    ) as mcur:
-                        mrow = await mcur.fetchone()
+                    try:
+                        async with db.execute(
+                            """SELECT id FROM messages
+                               WHERE conversation_id = ? AND COALESCE(memory_eligible, 1) <> 0
+                                 AND COALESCE(kind, '') <> 'proactive'
+                               ORDER BY rowid DESC LIMIT 1""",
+                            (row["conversation_id"],),
+                        ) as mcur:
+                            mrow = await mcur.fetchone()
+                    except Exception:
+                        async with db.execute(
+                            "SELECT id FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1",
+                            (row["conversation_id"],),
+                        ) as mcur:
+                            mrow = await mcur.fetchone()
                     if not mrow:
                         continue
                     verified_id = str(mrow[0])

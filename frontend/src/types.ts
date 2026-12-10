@@ -1,5 +1,8 @@
 import type { UiError } from './lib/nexusUi'
 
+/** Modo de busca na web escolhido para o turno (contrato do backend). */
+export type WebSearchMode = 'auto' | 'on' | 'off'
+
 export interface ChatRequest {
   request_id: string
   conversation_id: string | null
@@ -12,6 +15,8 @@ export interface ChatRequest {
   voice_mode?: boolean
   fusion: boolean
   web_search: boolean
+  /** Precedência sobre `web_search` no backend; retries preservam o valor do pedido original. */
+  web_search_mode?: WebSearchMode
   use_memory: boolean
   project_id?: string
   project_context_debug: boolean
@@ -83,6 +88,10 @@ export interface MemoryUsedItem {
   project_id?: string | null
   source_conv_id?: string | null
   version?: number
+  /** Histórico: fato excluído/inativo depois do turno (sem ações). */
+  revision_removed?: boolean
+  /** Histórico: conversa de origem excluída ou inacessível. */
+  source_available?: boolean
 }
 
 export interface ProjectSourceItem {
@@ -117,6 +126,11 @@ export interface PendingTurnInfo {
   provider_id?: string | null
   error_message?: string | null
   updated_at?: string | null
+  /** Modo gravado no primeiro aceite do pedido (null em registros legados). */
+  web_search_mode?: WebSearchMode | string | null
+  /** Escolha de memória pessoal do primeiro aceite (null em registros legados). */
+  use_memory?: boolean | null
+  memory_enabled?: boolean | null
 }
 
 export interface TurnStatusResponse {
@@ -132,6 +146,11 @@ export interface TurnStatusResponse {
   provider_id?: string | null
   error_message?: string | null
   updated_at?: string | null
+  /** Modo gravado no primeiro aceite do pedido (null em registros legados). */
+  web_search_mode?: WebSearchMode | string | null
+  /** Escolha de memória pessoal do primeiro aceite (false preservado; null = legado). */
+  use_memory?: boolean | null
+  memory_enabled?: boolean | number | null
 }
 
 export interface Message {

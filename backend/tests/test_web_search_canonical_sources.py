@@ -107,5 +107,7 @@ def test_numbered_source_cache_is_bound_to_order_and_exact_address():
 
     formatted = format_search_results(rows, "relatório", "{query}: {results}", canonical_sources=sources)
     assert formatted.index("</dados_web>") < formatted.index("Não repita")
+    # Sem fontes canônicas não há corpo citável: descartadas ficam fora e
+    # nada é impresso (sem fence vazio nem instrução para links inexistentes).
     plain = format_search_results(rows, "relatório", canonical_sources=[])
-    assert "mantenha-os no texto" in plain
+    assert plain == ""

@@ -135,14 +135,19 @@ async def find_saved_user_request(
 
 async def save_user_message(
     db, conversation_id: str, user_message: str, model_id: str, provider_id: str,
-    *, message_id: str | None = None,
+    *, message_id: str | None = None, memory_eligible: int | None = None,
 ) -> str:
-    """Persiste a mensagem do usuário e retorna seu ID."""
+    """Persiste a mensagem do usuário e retorna seu ID.
+
+    ``memory_eligible=0`` marca o turno como não elegível para extração de
+    memória pessoal (``use_memory=false``). Ausente/NULL equivale a 1 (legado).
+    """
     user_msg_id = message_id or str(uuid.uuid4())
+    eligible = int(memory_eligible) if memory_eligible is not None else 1
     cursor = await db.execute(
-        """INSERT INTO messages (id, conversation_id, role, content, model_id, provider)
-           VALUES (?, ?, 'user', ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
-        (user_msg_id, conversation_id, user_message, model_id, provider_id),
+        """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, memory_eligible)
+           VALUES (?, ?, 'user', ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+        (user_msg_id, conversation_id, user_message, model_id, provider_id, eligible),
     )
     if cursor.rowcount == 0:
         async with db.execute(
@@ -171,18 +176,24 @@ async def save_assistant_message(
     project_sources_json: str | None = None,
     relay_status: str | None = None,
     turn_status: str | None = "completed",
+    memory_eligible: int | None = None,
     commit: bool = True,
 ) -> str:
-    """Persiste a mensagem do assistente e atualiza ``updated_at`` da conversa."""
+    """Persiste a mensagem do assistente e atualiza ``updated_at`` da conversa.
+
+    ``memory_eligible=0`` marca o turno como não elegível para extração de
+    memória pessoal. Ausente/NULL equivale a 1 (legado).
+    """
     assistant_msg_id = message_id or str(uuid.uuid4())
+    eligible = int(memory_eligible) if memory_eligible is not None else 1
     try:
         await db.execute(
             """INSERT INTO messages (
                    id, conversation_id, role, content, model_id, provider,
                    relay_used, relay_model, kind, memory_used_json, project_sources_json,
-                   relay_status, turn_status
+                   relay_status, turn_status, memory_eligible
                )
-               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
             (
                 assistant_msg_id,
                 conversation_id,
@@ -196,6 +207,7 @@ async def save_assistant_message(
                 project_sources_json,
                 relay_status,
                 turn_status,
+                eligible,
             ),
         )
     except Exception:
@@ -203,9 +215,10 @@ async def save_assistant_message(
             await db.execute(
                 """INSERT INTO messages (
                        id, conversation_id, role, content, model_id, provider,
-                       relay_used, relay_model, kind, memory_used_json, relay_status, turn_status
+                       relay_used, relay_model, kind, memory_used_json, relay_status, turn_status,
+                       memory_eligible
                    )
-                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
                 (
                     assistant_msg_id,
                     conversation_id,
@@ -218,13 +231,32 @@ async def save_assistant_message(
                     memory_used_json,
                     relay_status,
                     turn_status,
+                    eligible,
                 ),
             )
         except Exception:
+            # Último degrau: mensagem e elegibilidade gravadas na MESMA operação.
+            # Se o banco rejeitar (esquema sem a coluna de memória), a exceção
+            # segue para o tratamento do turno — nunca persistir a linha como
+            # elegível por omissão. A coluna é criada apenas pela migração
+            # incremental do init_db(); nada de ALTER TABLE no caminho de escrita.
             await db.execute(
-                """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, relay_used, relay_model, kind)
-                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
-                (assistant_msg_id, conversation_id, full_response, model_id, provider_id, relay_used, relay_model_id, kind),
+                """INSERT INTO messages (
+                       id, conversation_id, role, content, model_id, provider,
+                       relay_used, relay_model, kind, memory_eligible
+                   )
+                   VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+                (
+                    assistant_msg_id,
+                    conversation_id,
+                    full_response,
+                    model_id,
+                    provider_id,
+                    relay_used,
+                    relay_model_id,
+                    kind,
+                    eligible,
+                ),
             )
     await db.execute(
         "UPDATE conversations SET updated_at = datetime('now'), model_id = ?, provider_id = ? WHERE id = ?",

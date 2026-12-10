@@ -4,7 +4,7 @@ import { User, Bot, Copy, Check, Zap, Sparkles, FileText, Globe, Image, FileCode
 import React, { useState, useRef, useEffect, useDeferredValue, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import i18n from '../i18n'
-import type { Message, UiEnvelope } from '../types'
+import type { Message, UiEnvelope, WebSearchSource } from '../types'
 import { useStore } from '../store/useStore'
 import { api } from '../api/client'
 import { UserAvatar, AssistantAvatar, ErrorAvatar } from './Avatars'
@@ -24,6 +24,7 @@ import { ExecutionSequence } from './ExecutionSequence'
 import { mergeProcessTree } from '../lib/processTree'
 import { SourceShelf } from './SourceShelf'
 import { GeneratedImage } from './ImageLightbox'
+import { createCitationLinkComponent } from '../lib/citationLink'
 import { stripDuplicateTrailingSources } from '../lib/sourceCards'
 import { sanitizeErrorText, stripSensitiveSecrets } from '../lib/sanitization'
 import { parseUtc } from '../lib/dates'
@@ -40,17 +41,28 @@ const MemoizedDynamicRenderer = React.memo(DynamicRenderer)
 
 const MemoizedMarkdownBody = React.memo(function MemoizedMarkdownBody({
   content,
+  sources,
 }: {
   content: string
+  sources?: WebSearchSource[] | null
 }) {
   if ((globalThis as { __NEXUS_RENDER_PROBE__?: boolean }).__NEXUS_RENDER_PROBE__ === true) {
     const probe = globalThis as { __NEXUS_MARKDOWN_RENDERS__?: number }
     probe.__NEXUS_MARKDOWN_RENDERS__ = (probe.__NEXUS_MARKDOWN_RENDERS__ ?? 0) + 1
   }
+  // Vínculo [n] ↔ URL canônica no componente `a` do próprio parser: só os
+  // links já reconhecidos pelo Markdown são religados (código e texto puro
+  // nunca viram nó de link). Sem fontes, o mapa padrão fica intacto.
+  const components = useMemo(
+    () => (sources && sources.length > 0
+      ? { ...markdownComponents, a: createCitationLinkComponent(sources) }
+      : markdownComponents),
+    [sources],
+  )
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
-      components={markdownComponents}
+      components={components}
     >
       {content}
     </ReactMarkdown>
@@ -517,7 +529,12 @@ function MemoryUsedAccordion({
                     {item.version != null && (
                       <span className="memory-version-pill">v{item.version}</span>
                     )}
-                    {item.source_conv_id && (
+                    {item.revision_removed && (
+                      <span className="memory-version-pill is-removed">
+                        {t('memory.factDeletedToast', { defaultValue: 'Memória removida.' })}
+                      </span>
+                    )}
+                    {item.source_conv_id && item.source_available !== false && (
                       <button
                         type="button"
                         className="memory-used-link"
@@ -526,7 +543,7 @@ function MemoryUsedAccordion({
                         {t('memory.viewOriginConv', { defaultValue: 'Ver origem' })}
                       </button>
                     )}
-                    {item.id && item.scope !== 'global' && (
+                    {item.id && !item.revision_removed && item.scope !== 'global' && (
                       <button
                         type="button"
                         className="memory-used-link"
@@ -537,7 +554,7 @@ function MemoryUsedAccordion({
                         <span>{t('memory.promoteToGlobal', { defaultValue: 'Promover para global' })}</span>
                       </button>
                     )}
-                    {item.id && (
+                    {item.id && !item.revision_removed && (
                       <button
                         type="button"
                         className="memory-used-link danger"
@@ -770,6 +787,8 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
   const displayedContent = useMemo(() => {
     if (!cleanedContent) return ''
     if (message.web_search_sources && message.web_search_sources.length > 0) {
+      // O vínculo [n] ↔ URL canônica acontece na renderização (componente
+      // `a` do parser, via MemoizedMarkdownBody), não reescrevendo o texto.
       return stripDuplicateTrailingSources(cleanedContent, message.web_search_sources)
     }
     return cleanedContent
@@ -871,7 +890,7 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
 
               {displayedContent ? (
                 <div className="assistant-response">
-                  <MemoizedMarkdownBody content={displayedContent} />
+                  <MemoizedMarkdownBody content={displayedContent} sources={message.web_search_sources} />
                 </div>
               ) : reasoning ? (
                 <div className="reasoning-exhausted-card">

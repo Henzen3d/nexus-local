@@ -558,6 +558,21 @@ async def repair_identity_family_confusion(user_id: str) -> int:
         text = (f.get("fact") or "").strip()
         if not text:
             continue
+        # Etapa 03: o reparo preserva o escopo efetivo do fato. Desativar por
+        # chave sem escopo derrubava fatos homônimos de outros projetos/global,
+        # e recriar sem escopo promovia fato de projeto a global.
+        _raw_scope = (f.get("scope") or "global").lower()
+        repair_scope = _raw_scope if _raw_scope in ("global", "project") else None
+        repair_project_id = f.get("project_id") if repair_scope == "project" else None
+        if repair_scope == "project" and not repair_project_id:
+            # Sem project_id não há fronteira segura para desativar por chave;
+            # cai no caminho por-id (nunca apaga homônimos de outros escopos).
+            repair_scope = None
+        # A recriação preserva o escopo efetivo: unknown/projeto sem validação
+        # seguem como unknown — nunca promovidos a global pela resolução via
+        # conversa de origem do add_memory_fact. A desativação por chave
+        # continua restrita a global/project validado (acima).
+        recreate_scope = repair_scope if repair_scope in ("global", "project") else "unknown"
 
         # identity.* com esposa/filho/casamento não é identidade do titular.
         if key.startswith("identity.") and identity_mixes_other_person(key, text):
@@ -576,6 +591,8 @@ async def repair_identity_family_confusion(user_id: str) -> int:
                     fact_key="family.household",
                     source_conv_id=f.get("source_conv_id"),
                     confidence=float(f.get("confidence") or 0.7),
+                    scope=recreate_scope,
+                    project_id=repair_project_id,
                 )
                 fixed += 1
             except Exception as e:
@@ -636,17 +653,21 @@ async def repair_identity_family_confusion(user_id: str) -> int:
             new_fact = _enrich_family_fact(new_key, text)
 
             try:
-                if old_key:
-                    await deactivate_memory_by_key(user_id, old_key)
-                await add_memory_fact(
+                if old_key and repair_scope in ("global", "project"):
+                    await deactivate_memory_by_key(
+                        user_id, old_key, scope=repair_scope, project_id=repair_project_id
+                    )
+                _new_id = await add_memory_fact(
                     user_id=user_id,
                     category="personal",
                     fact=new_fact,
                     fact_key=new_key,
                     source_conv_id=f.get("source_conv_id"),
                     confidence=float(f.get("confidence") or 0.7),
+                    scope=recreate_scope,
+                    project_id=repair_project_id,
                 )
-                if not old_key and f.get("id"):
+                if f.get("id") and _new_id != f.get("id") and (not old_key or repair_scope not in ("global", "project")):
                     async with aiosqlite.connect(DB_PATH) as db:
                         await db.execute(
                             "UPDATE user_memory SET is_active = 0, updated_at = datetime('now') "
@@ -685,17 +706,24 @@ async def repair_identity_family_confusion(user_id: str) -> int:
             continue
 
         try:
-            if key and key != new_key:
-                await deactivate_memory_by_key(user_id, key)
-            await add_memory_fact(
+            if key and key != new_key and repair_scope in ("global", "project"):
+                await deactivate_memory_by_key(
+                    user_id, key, scope=repair_scope, project_id=repair_project_id
+                )
+            _new_id = await add_memory_fact(
                 user_id=user_id,
                 category="personal",
                 fact=enriched,
                 fact_key=new_key or None,
                 source_conv_id=f.get("source_conv_id"),
                 confidence=float(f.get("confidence") or 0.75),
+                scope=recreate_scope,
+                project_id=repair_project_id,
             )
-            if not key and f.get("id") and enriched != text:
+            if f.get("id") and _new_id != f.get("id") and enriched != text and (
+                not key
+                or repair_scope not in ("global", "project")
+            ):
                 async with aiosqlite.connect(DB_PATH) as db:
                     await db.execute(
                         "UPDATE user_memory SET is_active = 0, updated_at = datetime('now') "
@@ -920,27 +948,88 @@ async def run_memory_extraction_for_turn(
                 anchor_rowid = int(mrow[0])
                 effective_ts = mrow[1]
 
-            async with db.execute(
-                """SELECT rowid, role, content, created_at FROM messages
-                   WHERE conversation_id = ?
-                     AND COALESCE(kind, 'normal') <> 'proactive'
-                     AND (? IS NULL OR rowid <= ?)
-                   ORDER BY rowid DESC LIMIT 12""",
-                (conversation_id, anchor_rowid, anchor_rowid),
-            ) as cur:
-                rows = await cur.fetchall()
+            # Segunda garantia (independente da coluna): ids de mensagens de turnos
+            # aceitos com memória desligada, lidos do registro do turno. Assim uma
+            # linha que perdeu ``memory_eligible`` (esquema/INSERT degradado)
+            # continua fora da extração. Tolerante a esquemas antigos.
+            excluded_message_ids: set[str] = set()
+            try:
+                async with db.execute(
+                    """SELECT assistant_message_id, user_message_id
+                       FROM chat_turn_state
+                       WHERE user_id = ? AND memory_enabled = 0""",
+                    (user_id,),
+                ) as cur:
+                    for assistant_id, user_msg_id in await cur.fetchall():
+                        if assistant_id:
+                            excluded_message_ids.add(str(assistant_id))
+                        if user_msg_id:
+                            excluded_message_ids.add(str(user_msg_id))
+            except Exception:
+                excluded_message_ids = set()
 
-            if not rows:
+            # Seleção das últimas 12 mensagens elegíveis até a âncora: lotes
+            # decrescentes até acumular 12 elegíveis. Turnos com memória
+            # desligada não podem empurrar um turno elegível para fora da
+            # seleção, não importa quantos sejam (etapa 03). O filtro de
+            # elegibilidade (coluna + registro do turno) é o mesmo de antes.
+            collected_desc = []
+            newest_rowid = None
+            newest_ts = None
+            offset = 0
+            while len(collected_desc) < 12:
+                async with db.execute(
+                    """SELECT m.rowid, m.id, m.role, m.content, m.created_at,
+                              COALESCE(m.memory_eligible, 1)
+                       FROM messages m
+                       WHERE m.conversation_id = ?
+                         AND COALESCE(m.kind, 'normal') <> 'proactive'
+                         AND (? IS NULL OR m.rowid <= ?)
+                       ORDER BY m.rowid DESC LIMIT 60 OFFSET ?""",
+                    (conversation_id, anchor_rowid, anchor_rowid, offset),
+                ) as cur:
+                    batch = await cur.fetchall()
+                if not batch:
+                    break
+                if newest_rowid is None:
+                    newest_rowid = int(batch[0][0])
+                    newest_ts = batch[0][4]
+                for r in batch:
+                    if (1 if r[5] is None else int(r[5])) == 1 and str(r[1]) not in excluded_message_ids:
+                        collected_desc.append(r)
+                offset += len(batch)
+                if len(batch) < 60:
+                    break
+
+            if newest_rowid is None:
                 return ExtractOutcome("empty_ok", processed_rowid=anchor_rowid)
 
-            rows.reverse()  # chronological order by rowid
-            effective_rowid = max(int(r[0]) for r in rows)
+            # O cursor sempre avança até o alvo do turno, mesmo que o alvo tenha
+            # sido excluído da seleção (turno com memória desligada): assim a
+            # conversa não fica eternamente "pendente" na rotina de ociosas.
+            effective_rowid = int(anchor_rowid) if anchor_rowid is not None else newest_rowid
             if not effective_ts:
-                effective_ts = rows[-1][3]
+                effective_ts = newest_ts
+
+            # Turnos com use_memory=false não alimentam a extração, mesmo que
+            # um turno posterior religue a memória. O cursor avança até o alvo
+            # (effective_rowid) para não reprocessar essas mensagens, mas o
+            # extrator nunca vê seu conteúdo.
+            eligible_rows = list(reversed(collected_desc[:12]))
+            if not eligible_rows:
+                # Nada de turno elegível nesta janela: avança o cursor para
+                # não reavaliar indefinidamente as mesmas mensagens.
+                try:
+                    await mark_conversation_memory_extracted(
+                        conversation_id, up_to_rowid=effective_rowid, extracted_at=effective_ts
+                    )
+                except Exception:
+                    pass
+                return ExtractOutcome("empty_ok", processed_rowid=effective_rowid)
 
             # Build readable history
             history_text = ""
-            for _rid, role, content, _ts in rows:
+            for _rid, _mid, role, content, _ts, _eligible in eligible_rows:
                 if isinstance(content, str):
                     text = content
                 elif isinstance(content, list):

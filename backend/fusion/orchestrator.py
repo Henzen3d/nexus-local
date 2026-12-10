@@ -984,6 +984,114 @@ async def _buscar_web(query: str, search_config: dict) -> list[dict]:
         return []
 
 
+async def _persist_fusion_assistant_message(
+    db,
+    *,
+    assistant_msg_id: str,
+    conversation_id: str,
+    full_response: str,
+    judge_model_id: str | None,
+    judge_provider_id: str | None,
+    fusion_metadata_json: str | None,
+    turn_status: str | None,
+    use_memory: bool,
+    memory_used_json: str | None = None,
+    project_sources_json: str | None = None,
+) -> None:
+    """Grava a resposta final do Fusion preservando a elegibilidade de memória.
+
+    A cadeia de fallback existe para esquemas sem colunas opcionais; em nenhum
+    degrau a linha pode cair no padrão elegível (1) quando o turno foi aceito com
+    memória desligada. O degrau mínimo grava conteúdo e ``memory_eligible`` na
+    mesma operação — se o banco rejeitar, a exceção sobe para o tratamento de
+    erro do turno (nada é persistido como elegível). A coluna é criada somente
+    pela migração incremental do ``init_db()``.
+
+    ``memory_used_json``/``project_sources_json`` (etapa 03) registram o
+    snapshot do que entrou no contexto final autorizado deste turno, para o
+    painel de proveniência funcionar no Fusion como no chat comum.
+    """
+    eligible = 1 if use_memory else 0
+    try:
+        await db.execute(
+            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, fusion_metadata, turn_status, memory_used_json, project_sources_json, memory_eligible)
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+            (
+                assistant_msg_id,
+                conversation_id,
+                full_response,
+                judge_model_id,
+                judge_provider_id,
+                fusion_metadata_json,
+                turn_status,
+                memory_used_json,
+                project_sources_json,
+                eligible,
+            ),
+        )
+        return
+    except Exception:
+        pass
+    try:
+        await db.execute(
+            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, fusion_metadata, turn_status, memory_used_json, memory_eligible)
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+            (
+                assistant_msg_id,
+                conversation_id,
+                full_response,
+                judge_model_id,
+                judge_provider_id,
+                fusion_metadata_json,
+                turn_status,
+                memory_used_json,
+                eligible,
+            ),
+        )
+        return
+    except Exception:
+        pass
+    try:
+        await db.execute(
+            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, fusion_metadata, turn_status, memory_eligible)
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+            (
+                assistant_msg_id,
+                conversation_id,
+                full_response,
+                judge_model_id,
+                judge_provider_id,
+                fusion_metadata_json,
+                turn_status,
+                eligible,
+            ),
+        )
+        return
+    except Exception:
+        pass
+    try:
+        await db.execute(
+            """INSERT INTO messages (id, conversation_id, role, content, model_id, fusion_metadata, memory_eligible)
+               VALUES (?, ?, 'assistant', ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+            (
+                assistant_msg_id,
+                conversation_id,
+                full_response,
+                judge_model_id,
+                fusion_metadata_json,
+                eligible,
+            ),
+        )
+        return
+    except Exception:
+        pass
+    await db.execute(
+        """INSERT INTO messages (id, conversation_id, role, content, model_id, memory_eligible)
+           VALUES (?, ?, 'assistant', ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
+        (assistant_msg_id, conversation_id, full_response, judge_model_id, eligible),
+    )
+
+
 async def executar_fusion(
     prompt: str,
     history: list,
@@ -991,6 +1099,7 @@ async def executar_fusion(
     conversation_id: str,
     user_id: str | None = None,
     force_grounding: bool = False,
+    web_search_blocked: bool = False,
     web_search_already_done: bool = False,
     client_timezone_offset: int | None = None,
     user_msg_id: str | None = None,
@@ -1009,6 +1118,9 @@ async def executar_fusion(
     use_memory: bool = False,
     bypass_cache: bool = False,
     attachment_ids: list[str] | None = None,
+    memory_used: list[dict] | None = None,
+    project_sources: list[dict] | None = None,
+    memory_none_relevant: bool = False,
 ) -> FusionTurnResult:
     from backend.orchestration.ws_protocol import (
         StreamStartEvent,
@@ -1028,6 +1140,30 @@ async def executar_fusion(
         fusion_entered_mono=fusion_entered_at,
     )
     metrics_token = set_current_fusion_metrics(metrics)
+
+    # Etapa 03: snapshot de proveniência do contexto final autorizado. Com a
+    # memória pessoal desligada nada de memória pessoal é exibido (defesa em
+    # profundidade — o chamador já não injeta); fontes do projeto autorizado
+    # seguem exibíveis.
+    provenance_memory_used = (
+        [dict(item) for item in (memory_used or []) if isinstance(item, dict)]
+        if use_memory
+        else []
+    )
+    provenance_project_sources = [
+        dict(item) for item in (project_sources or []) if isinstance(item, dict)
+    ]
+    provenance_memory_used_json = (
+        json.dumps(provenance_memory_used, ensure_ascii=False)
+        if provenance_memory_used
+        else None
+    )
+    provenance_project_sources_json = (
+        json.dumps(provenance_project_sources, ensure_ascii=False)
+        if provenance_project_sources
+        else None
+    )
+    provenance_memory_none_relevant = bool(memory_none_relevant) if use_memory else False
 
     async def safe_send_json(payload: dict) -> bool:
         try:
@@ -1073,11 +1209,62 @@ async def executar_fusion(
                     model_id=judge_mid,
                     provider_id=judge_pid,
                     error_message=error_message,
+                    memory_enabled=1 if use_memory else 0,
                 )
             finally:
                 await fdb.close()
         except Exception:
             logger.debug("fusion _persist_failure_state skipped", exc_info=True)
+
+    async def _enqueue_completed_turn_jobs(
+        db,
+        *,
+        completed_assistant_msg_id: str,
+        model_id: str | None,
+        provider_id: str | None,
+    ) -> None:
+        """Enfileira índice de projeto/extração do turno concluído (etapa 03).
+
+        Mesma regra do chat comum para todos os desfechos de sucesso do
+        Fusion (principal, cache exato e atalho trivial): com memória
+        pessoal desligada nada é enfileirado; projeto autorizado já salvo
+        continua sendo lido normalmente.
+        """
+        if not request_id or not user_id:
+            return
+        from backend.orchestration.background_jobs import enqueue_background_job
+
+        if active_project_id and use_memory:
+            await enqueue_background_job(
+                db,
+                job_type="project_turn_index",
+                user_id=user_id,
+                conversation_id=conversation_id,
+                project_id=active_project_id,
+                user_message_id=user_msg_id,
+                assistant_message_id=completed_assistant_msg_id,
+                request_id=request_id,
+                commit=False,
+            )
+        if use_memory:
+            from backend.memory import _read_profile_memory_state
+
+            mem_on, mem_epoch = await _read_profile_memory_state(db, user_id)
+            if mem_on:
+                await enqueue_background_job(
+                    db,
+                    job_type="memory_extract",
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    project_id=active_project_id,
+                    user_message_id=user_msg_id,
+                    assistant_message_id=completed_assistant_msg_id,
+                    request_id=request_id,
+                    model_id=model_id,
+                    provider_id=provider_id,
+                    memory_epoch=mem_epoch,
+                    commit=False,
+                )
 
     try:
         db = await get_db()
@@ -1123,7 +1310,14 @@ async def executar_fusion(
         # Se a busca web global já foi executada para o prompt inicial, pulamos
         # a verificação factual para não repetir o trabalho e economizar tempo e quota.
         web_search_ok = bool(search_config and search_config.get("enabled"))
-        grounding_enabled = (config_grounding or force_grounding) and web_search_ok and not web_search_already_done
+        # web_search_blocked (cliente enviou web_search_mode="off") vence
+        # config do Fusion e force_grounding: nenhuma verificação factual roda.
+        grounding_enabled = (
+            (config_grounding or force_grounding)
+            and web_search_ok
+            and not web_search_blocked
+            and not web_search_already_done
+        )
         metrics.grounding_enabled = grounding_enabled
 
         modelos = [dict(m) for m in snapshot.models]
@@ -1214,10 +1408,18 @@ async def executar_fusion(
                     await safe_send_json(dump_ws_event(StreamTokenEvent(content=cached_text)))
                     cdb = await get_db()
                     try:
-                        await cdb.execute(
-                            """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, turn_status)
-                               VALUES (?, ?, 'assistant', ?, ?, ?, 'completed') ON CONFLICT(id) DO NOTHING""",
-                            (assistant_msg_id, conversation_id, cached_text, judge_model_id, judge_provider_id),
+                        await _persist_fusion_assistant_message(
+                            cdb,
+                            assistant_msg_id=assistant_msg_id,
+                            conversation_id=conversation_id,
+                            full_response=cached_text,
+                            judge_model_id=judge_model_id,
+                            judge_provider_id=judge_provider_id,
+                            fusion_metadata_json=None,
+                            turn_status="completed",
+                            use_memory=bool(use_memory),
+                            memory_used_json=provenance_memory_used_json,
+                            project_sources_json=provenance_project_sources_json,
                         )
                         await cdb.execute(
                             "UPDATE conversations SET updated_at = datetime('now') WHERE id = ?",
@@ -1238,10 +1440,23 @@ async def executar_fusion(
                                 model_id=judge_model_id,
                                 provider_id=judge_provider_id,
                                 commit=False,
+                                memory_enabled=1 if use_memory else 0,
                             )
+                        await _enqueue_completed_turn_jobs(
+                            cdb,
+                            completed_assistant_msg_id=assistant_msg_id,
+                            model_id=judge_model_id,
+                            provider_id=judge_provider_id,
+                        )
                         await cdb.commit()
                         if active_turn is not None:
                             active_turn.completed_committed = True
+                        if request_id and user_id:
+                            try:
+                                from backend.orchestration.background_jobs import wake_worker
+                                wake_worker()
+                            except Exception:
+                                pass
                     finally:
                         await cdb.close()
                     metrics.mark_server_completed()
@@ -1251,6 +1466,9 @@ async def executar_fusion(
                             conversation_id=conversation_id,
                             turn_id=turn_id,
                             from_cache=True,
+                            memory_used=provenance_memory_used or None,
+                            memory_none_relevant=provenance_memory_none_relevant,
+                            project_sources=provenance_project_sources or None,
                             final_model_id=judge_model_id,
                             final_provider_id=judge_provider_id,
                         ),
@@ -1363,10 +1581,18 @@ async def executar_fusion(
                 assistant_msg_id = assistant_message_id or str(uuid.uuid4())
                 sdb = await get_db()
                 try:
-                    await sdb.execute(
-                        """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, turn_status)
-                           VALUES (?, ?, 'assistant', ?, ?, ?, 'completed') ON CONFLICT(id) DO NOTHING""",
-                        (assistant_msg_id, conversation_id, sc_text, judge_model_id, judge_provider_id),
+                    await _persist_fusion_assistant_message(
+                        sdb,
+                        assistant_msg_id=assistant_msg_id,
+                        conversation_id=conversation_id,
+                        full_response=sc_text,
+                        judge_model_id=judge_model_id,
+                        judge_provider_id=judge_provider_id,
+                        fusion_metadata_json=None,
+                        turn_status="completed",
+                        use_memory=bool(use_memory),
+                        memory_used_json=provenance_memory_used_json,
+                        project_sources_json=provenance_project_sources_json,
                     )
                     await sdb.execute(
                         "UPDATE conversations SET updated_at = datetime('now') WHERE id = ?",
@@ -1387,10 +1613,23 @@ async def executar_fusion(
                             model_id=judge_model_id,
                             provider_id=judge_provider_id,
                             commit=False,
+                            memory_enabled=1 if use_memory else 0,
                         )
+                    await _enqueue_completed_turn_jobs(
+                        sdb,
+                        completed_assistant_msg_id=assistant_msg_id,
+                        model_id=judge_model_id,
+                        provider_id=judge_provider_id,
+                    )
                     await sdb.commit()
                     if active_turn is not None:
                         active_turn.completed_committed = True
+                    if request_id and user_id:
+                        try:
+                            from backend.orchestration.background_jobs import wake_worker
+                            wake_worker()
+                        except Exception:
+                            pass
                 finally:
                     await sdb.close()
                 metrics.mark_server_completed()
@@ -1400,6 +1639,9 @@ async def executar_fusion(
                         conversation_id=conversation_id,
                         turn_id=turn_id,
                         from_cache=False,
+                        memory_used=provenance_memory_used or None,
+                        memory_none_relevant=provenance_memory_none_relevant,
+                        project_sources=provenance_project_sources or None,
                         final_model_id=judge_model_id,
                         final_provider_id=judge_provider_id,
                     ),
@@ -2415,26 +2657,19 @@ async def executar_fusion(
 
         db = await get_db()
         try:
-            try:
-                await db.execute(
-                    """INSERT INTO messages (id, conversation_id, role, content, model_id, provider, fusion_metadata, turn_status)
-                       VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
-                    (
-                        assistant_msg_id,
-                        conversation_id,
-                        full_response,
-                        judge_model_id,
-                        judge_provider_id,
-                        fusion_metadata_json,
-                        msg_turn_status,
-                    ),
-                )
-            except Exception:
-                await db.execute(
-                    """INSERT INTO messages (id, conversation_id, role, content, model_id, fusion_metadata)
-                       VALUES (?, ?, 'assistant', ?, ?, ?) ON CONFLICT(id) DO NOTHING""",
-                    (assistant_msg_id, conversation_id, full_response, judge_model_id, fusion_metadata_json),
-                )
+            await _persist_fusion_assistant_message(
+                db,
+                assistant_msg_id=assistant_msg_id,
+                conversation_id=conversation_id,
+                full_response=full_response,
+                judge_model_id=judge_model_id,
+                judge_provider_id=judge_provider_id,
+                fusion_metadata_json=fusion_metadata_json,
+                turn_status=msg_turn_status,
+                use_memory=bool(use_memory),
+                memory_used_json=provenance_memory_used_json,
+                project_sources_json=provenance_project_sources_json,
+            )
             await db.execute(
                 "UPDATE conversations SET updated_at = datetime('now') WHERE id = ?",
                 (conversation_id,),
@@ -2451,10 +2686,6 @@ async def executar_fusion(
 
             if request_id and user_id:
                 from backend.database import upsert_chat_turn_state
-                from backend.orchestration.background_jobs import (
-                    enqueue_background_job,
-                    wake_worker as wake_background_worker,
-                )
                 await upsert_chat_turn_state(
                     db,
                     user_id=user_id,
@@ -2473,38 +2704,15 @@ async def executar_fusion(
                         else None
                     ),
                     commit=False,
+                    memory_enabled=1 if use_memory else 0,
                 )
                 if not judge_partial_timeout:
-                    if active_project_id:
-                        await enqueue_background_job(
-                            db,
-                            job_type="project_turn_index",
-                            user_id=user_id,
-                            conversation_id=conversation_id,
-                            project_id=active_project_id,
-                            user_message_id=user_msg_id,
-                            assistant_message_id=assistant_msg_id,
-                            request_id=request_id,
-                            commit=False,
-                        )
-                    if use_memory:
-                        from backend.memory import _read_profile_memory_state
-                        mem_on, mem_epoch = await _read_profile_memory_state(db, user_id)
-                        if mem_on:
-                            await enqueue_background_job(
-                                db,
-                                job_type="memory_extract",
-                                user_id=user_id,
-                                conversation_id=conversation_id,
-                                project_id=active_project_id,
-                                user_message_id=user_msg_id,
-                                assistant_message_id=assistant_msg_id,
-                                request_id=request_id,
-                                model_id=judge_model_id,
-                                provider_id=judge_provider_id,
-                                memory_epoch=mem_epoch,
-                                commit=False,
-                            )
+                    await _enqueue_completed_turn_jobs(
+                        db,
+                        completed_assistant_msg_id=assistant_msg_id,
+                        model_id=judge_model_id,
+                        provider_id=judge_provider_id,
+                    )
 
             if active_turn is not None and active_turn.stop_requested:
                 try:
@@ -2623,6 +2831,9 @@ async def executar_fusion(
                 conversation_id=conversation_id,
                 turn_id=turn_id,
                 from_cache=False,
+                memory_used=provenance_memory_used or None,
+                memory_none_relevant=provenance_memory_none_relevant,
+                project_sources=provenance_project_sources or None,
                 web_search_used=bool(web_search_used),
                 web_search_query=web_search_query,
                 web_search_sources=web_search_sources or [],

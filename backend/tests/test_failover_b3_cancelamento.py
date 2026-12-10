@@ -312,8 +312,14 @@ async def test_health_registry_background_flush_lifecycle():
         registry.record_success("p/m", "p", ttft_ms=150.0)
         assert registry.get_record("p/m").dirty is True
 
-        # Inicia loop de flush em background
-        flush_task = asyncio.create_task(registry.start_background_flush_loop(lambda: aiosqlite.connect(":memory:")))
+        # Inicia loop de flush em background. O getter usa a conexão externa
+        # já estabelecida (ciclo de vida do próprio teste): conexões novas
+        # por iteração canceladas durante o connect vazavam a thread do
+        # aiosqlite, travando o encerramento do interpretador.
+        async def _db_getter():
+            return db
+
+        flush_task = asyncio.create_task(registry.start_background_flush_loop(_db_getter))
         registry._flush_task = flush_task
 
         # Espera uma fração de tempo para o loop rodar

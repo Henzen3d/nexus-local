@@ -273,3 +273,56 @@ async def test_ttft_timeout_stops_early_when_budget_depleted(setup_a3_db):
 
         assert len(error_messages) == 1
         assert "Tempo limite de resposta esgotado após tentativas de failover." in error_messages[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_cascade_attempts_consume_own_budget_counted(setup_a3_db):
+    """Item 5 (etapa 02): tentativas de modelo consomem só o saldo da cascata.
+
+    O relógio monotônico da cascata começa em stream_from_llm (orçamento de
+    evidência já decorrido não conta). Com orçamento de 12s e candidatos que
+    consomem 4s virtuais vazios/sem tokens: exatamente 3 chamadas (m1,m2,m3);
+    m4 nunca é iniciado após o saldo cair abaixo do mínimo de retry — e sai
+    um único erro terminal.
+    """
+    db = setup_a3_db
+    mock_ws = AsyncMock()
+    await db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('failover_total_budget_sec', '12.0')")
+    await db.commit()
+
+    current_virtual_time = 10000.0  # evidência prévia longa não entra na cascata
+
+    def virtual_monotonic():
+        return current_virtual_time
+
+    provider_calls: list[str] = []
+
+    class SlowEmptyProvider:
+        async def stream_chat(self, **kwargs):
+            nonlocal current_virtual_time
+            current_virtual_time += 4.0
+            if False:
+                yield "never"
+
+    async def mock_get_provider(pid, database, user_id=None):
+        provider_calls.append(pid)
+        return SlowEmptyProvider()
+
+    with patch("time.monotonic", side_effect=virtual_monotonic), \
+         patch("backend.orchestration.resolve_request.get_provider", side_effect=mock_get_provider):
+        res = await stream_from_llm(
+            ws=mock_ws,
+            db=db,
+            conversation_id="conv_a3_item5",
+            user_id="user_a3",
+            model_id="m1",
+            provider_id="p1",
+            history=[{"role": "user", "content": "teste item 5"}],
+        )
+
+    assert res is None
+    assert provider_calls == ["p1", "p2", "p3"]  # m4/p4 jamais iniciado
+    sent_messages = [call.args[0] for call in mock_ws.send_json.call_args_list]
+    error_messages = [m for m in sent_messages if m.get("type") == "error"]
+    assert len(error_messages) == 1
+    assert "Tempo limite de resposta esgotado após tentativas de failover." in error_messages[0]["message"]

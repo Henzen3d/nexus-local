@@ -152,7 +152,15 @@ async def get_recent_chat_chunks(project_id: str, limit: int = MAX_CHUNKS_FOR_SY
                           c.title AS conversation_title
                    FROM chat_chunks cc
                    JOIN conversations c ON c.id = cc.chat_session_id
+                   LEFT JOIN projects p ON p.id = cc.project_id
+                   LEFT JOIN messages um ON um.id = cc.user_message_id
+                   LEFT JOIN messages am ON am.id = cc.assistant_message_id
                    WHERE cc.project_id = ? AND c.project_id = cc.project_id
+                     AND COALESCE(p.archived, 0) = 0
+                     AND COALESCE(um.memory_eligible, 1) <> 0
+                     AND COALESCE(am.memory_eligible, 1) <> 0
+                     AND COALESCE(um.kind, '') <> 'proactive'
+                     AND COALESCE(am.kind, '') <> 'proactive'
                    ORDER BY cc.created_at DESC LIMIT ?""",
                 (project_id, limit),
             ) as cur:
@@ -498,6 +506,19 @@ async def maybe_synthesize_project_memory(project_id: str, force: bool = False) 
     mem = None
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
+        # Etapa 03: projeto arquivado não sintetiza (o contexto já o ignora);
+        # evita recriar/atualizar memória de projeto fora de uso, inclusive
+        # via force/manual. Esquema sem a coluna cai no caminho legado.
+        try:
+            async with db.execute(
+                "SELECT archived FROM projects WHERE id = ?",
+                (project_id,),
+            ) as cur:
+                _proj_row = await cur.fetchone()
+            if _proj_row is not None and int(_proj_row[0] or 0) == 1:
+                return None
+        except Exception:
+            pass
         try:
             async with db.execute(
                 "SELECT summary_text, manual_notes, last_synthesized_at, source_chat_ids FROM project_memory WHERE project_id = ?",
@@ -534,19 +555,33 @@ async def maybe_synthesize_project_memory(project_id: str, force: bool = False) 
     if len(chunks) < 5:
         async with aiosqlite.connect(DB_PATH) as db:
             db.row_factory = aiosqlite.Row
-            async with db.execute(
-                """SELECT c.id AS conv_id, c.title AS conv_title,
-                          m.id AS msg_id, m.role, m.content, m.created_at
-                   FROM conversations c
-                   JOIN messages m ON m.conversation_id = c.id
-                   WHERE c.project_id = ? AND m.content IS NOT NULL AND TRIM(m.content) != ''
-                   ORDER BY m.created_at ASC, m.rowid ASC LIMIT 80""",
-                (project_id,),
-            ) as cur:
-                msg_rows = await cur.fetchall()
+            try:
+                async with db.execute(
+                    """SELECT c.id AS conv_id, c.title AS conv_title,
+                              m.id AS msg_id, m.role, m.content, m.created_at,
+                              COALESCE(m.memory_eligible, 1) AS memory_eligible,
+                              COALESCE(m.kind, '') AS kind
+                       FROM conversations c
+                       JOIN messages m ON m.conversation_id = c.id
+                       WHERE c.project_id = ? AND m.content IS NOT NULL AND TRIM(m.content) != ''
+                       ORDER BY m.created_at ASC, m.rowid ASC LIMIT 80""",
+                    (project_id,),
+                ) as cur:
+                    msg_rows = await cur.fetchall()
+            except Exception:
+                async with db.execute(
+                    """SELECT c.id AS conv_id, c.title AS conv_title,
+                              m.id AS msg_id, m.role, m.content, m.created_at
+                       FROM conversations c
+                       JOIN messages m ON m.conversation_id = c.id
+                       WHERE c.project_id = ? AND m.content IS NOT NULL AND TRIM(m.content) != ''
+                       ORDER BY m.created_at ASC, m.rowid ASC LIMIT 80""",
+                    (project_id,),
+                ) as cur:
+                    msg_rows = await cur.fetchall()
 
             # Emparelha perguntas e respostas estritamente por conv_id (suporta chats intercalados)
-            pending_q_by_conv: dict[str, tuple[str, str, str]] = {}
+            pending_q_by_conv: dict[str, tuple[str, str, str, bool]] = {}
             existing_pair_keys = {
                 (c.get("user_message_id"), c.get("assistant_message_id"))
                 for c in chunks
@@ -556,10 +591,21 @@ async def maybe_synthesize_project_memory(project_id: str, force: bool = False) 
                 conv_id = r["conv_id"]
                 role = r["role"]
                 content = (r["content"] or "").strip()
+                blocked = (
+                    (1 if r["memory_eligible"] is None else int(r["memory_eligible"])) == 0
+                    if "memory_eligible" in r.keys()
+                    else False
+                ) or (
+                    str(r["kind"] or "") == "proactive"
+                    if "kind" in r.keys()
+                    else False
+                )
                 if role == "user":
-                    pending_q_by_conv[conv_id] = (r["msg_id"], content, r["created_at"])
+                    pending_q_by_conv[conv_id] = (r["msg_id"], content, r["created_at"], blocked)
                 elif role == "assistant" and conv_id in pending_q_by_conv:
-                    u_id, q_text, _q_ts = pending_q_by_conv.pop(conv_id)
+                    u_id, q_text, _q_ts, u_blocked = pending_q_by_conv.pop(conv_id)
+                    if u_blocked or blocked:
+                        continue
                     if (u_id, r["msg_id"]) in existing_pair_keys:
                         continue
                     pair = f"Pergunta: {q_text}\nResposta: {content}"
@@ -673,16 +719,45 @@ async def refresh_project_task_progress(
             uid = str(conv["user_id"])
             raw_title = (conv["title"] or "").strip()
 
-            async with db.execute(
-                """SELECT id, role, content
-                   FROM messages
-                   WHERE conversation_id = ? AND role IN ('user', 'assistant')
-                     AND content IS NOT NULL AND TRIM(content) != ''
-                   ORDER BY rowid DESC
-                   LIMIT 24""",
-                (cid,),
-            ) as cur:
-                msgs = list(reversed(await cur.fetchall()))
+            try:
+                async with db.execute(
+                    """SELECT id, role, content, COALESCE(memory_eligible, 1) AS memory_eligible,
+                              COALESCE(kind, '') AS kind
+                       FROM messages
+                       WHERE conversation_id = ? AND role IN ('user', 'assistant')
+                         AND content IS NOT NULL AND TRIM(content) != ''
+                       ORDER BY rowid DESC
+                       LIMIT 24""",
+                    (cid,),
+                ) as cur:
+                    raw_msgs = await cur.fetchall()
+            except Exception:
+                async with db.execute(
+                    """SELECT id, role, content
+                       FROM messages
+                       WHERE conversation_id = ? AND role IN ('user', 'assistant')
+                         AND content IS NOT NULL AND TRIM(content) != ''
+                       ORDER BY rowid DESC
+                       LIMIT 24""",
+                    (cid,),
+                ) as cur:
+                    raw_msgs = await cur.fetchall()
+            msgs = [
+                m
+                for m in reversed(raw_msgs)
+                if not (
+                    (
+                        (1 if m["memory_eligible"] is None else int(m["memory_eligible"])) == 0
+                        if "memory_eligible" in m.keys()
+                        else False
+                    )
+                    or (
+                        str(m["kind"] or "") == "proactive"
+                        if "kind" in m.keys()
+                        else False
+                    )
+                )
+            ]
 
             if not msgs:
                 await invalidate_task_progress(db, project_id, conversation_id=cid)

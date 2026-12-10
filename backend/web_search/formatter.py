@@ -284,18 +284,22 @@ def format_search_results(
             text_sample = _safe_str(page.get("text_sample"))
             tables = page.get("tables") or []
 
-            block = [f"Página: {prefix}{url} ({title})"]
+            # Fonte descartada (fora do mapa canônico) nunca tem a URL impressa:
+            # sem vínculo [n], a URL crua viraria link solto na resposta.
+            block = [f"Página: {prefix}{url} ({title})"] if idx else [f"Página: {title}"]
             if tables:
                 block.append("Tabelas estruturadas / Dados de preços extraídos:")
                 for tbl in tables:
                     md_tbl = tbl if isinstance(tbl, str) else (format_table_markdown(tbl) if isinstance(tbl, dict) else "")
                     if md_tbl.strip():
                         block.append(md_tbl)
-            if articles:
+            kept_articles = [
+                a for a in articles[:10]
+                if isinstance(a, dict) and url_to_idx.get(normalize_source_url(_safe_str(a.get("url"))))
+            ]
+            if kept_articles:
                 block.append("Artigos / Publicações Identificados no Site:")
-                for a in articles[:10]:
-                    if not isinstance(a, dict):
-                        continue
+                for a in kept_articles:
                     a_url = _safe_str(a.get("url"))
                     a_title = _safe_str(a.get("title")) or a_url
                     a_idx = url_to_idx.get(normalize_source_url(a_url), "")
@@ -308,7 +312,8 @@ def format_search_results(
             elif text_sample:
                 block.append(f"Conteúdo textual extraído da página:\n{text_sample[:1500]}")
 
-            reader_blocks.append("\n".join(block))
+            if len(block) > 1 or idx:
+                reader_blocks.append("\n".join(block))
 
         if reader_blocks:
             sections.append(
@@ -319,14 +324,21 @@ def format_search_results(
     # 2. Resultados gerais de busca
     if results:
         search_blocks = []
+        seen_norm_urls: set[str] = set()
         for r in results:
             if not isinstance(r, dict):
                 continue
             title = _safe_str(r.get("title"))
             snippet = _safe_str(r.get("snippet"))
             url = _safe_str(r.get("url"))
-            idx = url_to_idx.get(normalize_source_url(url), "")
-            label = f"[{idx}]" if idx else "[Fonte]"
+            norm_url = normalize_source_url(url)
+            idx = url_to_idx.get(norm_url, "")
+            # Descartada (sem vínculo canônico) ou duplicada: fora do corpo —
+            # a URL crua não pode virar link solto nem forjar um índice.
+            if not idx or norm_url in seen_norm_urls:
+                continue
+            seen_norm_urls.add(norm_url)
+            label = f"[{idx}]"
             search_blocks.append(f"{label} {title}\n{snippet}\nFonte: {url}")
 
         if search_blocks:
@@ -336,6 +348,11 @@ def format_search_results(
             )
 
     full_content = "\n\n---\n\n".join(sections)
+
+    # Tudo descartado: sem corpo não há o que citar — nada de fence vazio
+    # nem instrução de citação apontando para links inexistentes.
+    if not sections:
+        return ""
 
     coverage = classify_search_coverage(query_str, results=results, scraped_pages=scraped_pages)
     coverage_block = ""

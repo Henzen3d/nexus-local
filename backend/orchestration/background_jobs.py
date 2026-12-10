@@ -457,16 +457,45 @@ async def _execute_project_turn_index(job: dict[str, Any], db_path: str) -> str:
             await _cancel_job(db_path, job_id, lease_owner, "scope_or_owner_invalid")
             return "cancelled"
 
-        async with db.execute(
-            "SELECT id, content FROM messages WHERE conversation_id = ? AND id IN (?, ?)",
-            (conv_id, u_msg_id, a_msg_id),
-        ) as mcur:
-            mrows = {r[0]: (r[1] or "") for r in await mcur.fetchall()}
+        try:
+            async with db.execute(
+                """SELECT id, content, COALESCE(memory_eligible, 1), COALESCE(kind, '')
+                   FROM messages WHERE conversation_id = ? AND id IN (?, ?)""",
+                (conv_id, u_msg_id, a_msg_id),
+            ) as mcur:
+                mrows = {
+                    r[0]: ((r[1] or ""), 1 if r[2] is None else int(r[2]), str(r[3] or ""))
+                    for r in await mcur.fetchall()
+                }
+        except Exception:
+            async with db.execute(
+                "SELECT id, content FROM messages WHERE conversation_id = ? AND id IN (?, ?)",
+                (conv_id, u_msg_id, a_msg_id),
+            ) as mcur:
+                mrows = {
+                    r[0]: ((r[1] or ""), 1, "")
+                    for r in await mcur.fetchall()
+                }
         if u_msg_id not in mrows or a_msg_id not in mrows:
             await _cancel_job(db_path, job_id, lease_owner, "messages_deleted")
             return "cancelled"
-        u_text = mrows[u_msg_id]
-        a_text = mrows[a_msg_id]
+        u_text = mrows[u_msg_id][0]
+        a_text = mrows[a_msg_id][0]
+        # Etapa 03: turno sem memória pessoal não vira contexto aprendido do
+        # projeto. Remove chunks derivados já criados para este par; fatos e
+        # instruções do projeto já salvos não são apagados.
+        turn_blocked = any(
+            (1 if eligible is None else int(eligible)) == 0 or kind == "proactive"
+            for _text, eligible, kind in (mrows[u_msg_id], mrows[a_msg_id])
+        )
+        if turn_blocked:
+            await db.execute(
+                "DELETE FROM chat_chunks WHERE chat_session_id = ? AND user_message_id = ? AND project_id = ?",
+                (conv_id, u_msg_id, project_id),
+            )
+            await db.commit()
+            await _complete_job(db_path, job_id, lease_owner)
+            return "completed"
 
     if not a_text.strip():
         await _complete_job(db_path, job_id, lease_owner)

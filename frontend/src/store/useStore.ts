@@ -1,7 +1,9 @@
 import type { UiError } from '../lib/nexusUi'
 import { create } from 'zustand'
-import type { ChatRequest } from '../types'
+import type { ChatRequest, WebSearchMode } from '../types'
 import type { Artifact, Conversation, ConversationDetail, Message, Model, CacheStats, CacheSettings, FusionStatusEntry, Attachment, LibraryItem, WebSearchSource, AutoRouteDecisionInfo, UiEnvelope, ProgressBlock, IntelligentUiConfig, ProcessStep, ProactiveInsight, ProactiveAckAction, ProactiveChannelHint, ProactiveExpandMode, ProactiveSettings, ToastItem, CompanionMessage, MemoryUsedItem, ProjectSourceItem } from '../types'
+import { resolveWebSearchMode } from '../lib/webSearchMode'
+import { resolveUsePersonalMemory } from '../lib/personalMemory'
 import { api } from '../api/client'
 import i18n, { detectInitialLocale } from '../i18n'
 import {
@@ -310,9 +312,15 @@ interface AppState {
   activeFusionMessageId: string | null
   activeFusionTurnKey: string | null
 
-  // Web Search
-  webSearchActive: boolean
-  setWebSearchActive: (v: boolean) => void
+  // Web Search — preferência única tipada (padrão: automática)
+  webSearchMode: WebSearchMode
+  setWebSearchMode: (mode: WebSearchMode) => void
+
+  // Memória pessoal por turno — padrão legado ligado; pedidos novos congelam
+  // a escolha atual e retries preservam a do pedido original. Não altera a
+  // configuração global do painel de memória.
+  usePersonalMemory: boolean
+  setUsePersonalMemory: (enabled: boolean) => void
 
   // Artifacts
   activeArtifact: Artifact | null
@@ -803,7 +811,8 @@ export const useStore = create<AppState>((set, get) => {
   fusionActive: false,
   activeFusionMessageId: null,
   activeFusionTurnKey: null,
-  webSearchActive: false,
+  webSearchMode: 'auto',
+  usePersonalMemory: true,
   activeArtifact: null,
   artifactPanelOpen: false,
   artifactHistory: [],
@@ -859,16 +868,26 @@ export const useStore = create<AppState>((set, get) => {
         const partialFromServer = serverPending.partial_content || ''
         const existingPartial = sameReq ? (s.pendingTurn?.partialContent || '') : ''
         const bestPartial = partialFromServer.length >= existingPartial.length ? partialFromServer : existingPartial
+        // Pedido reconstruído do servidor: reaproveita o modo gravado no aceite
+        // (retries não podem trocar a escolha do pedido original).
+        const reconstructedMode = resolveWebSearchMode(serverPending)
+        // Memória pessoal: escolha explícita do servidor vence a cópia local;
+        // sem valor gravado, vale o snapshot do mesmo pedido (ou o padrão ligado).
+        const reconstructedUseMemory = resolveUsePersonalMemory(
+          serverPending,
+          sameReq ? s.pendingTurn?.request : null,
+        )
         nextPending = {
-          request: sameReq && s.pendingTurn ? s.pendingTurn.request : {
+          request: sameReq && s.pendingTurn ? { ...s.pendingTurn.request, use_memory: reconstructedUseMemory } : {
             request_id: serverPending.request_id,
             conversation_id: id,
             message: serverPending.user_message || '',
             model_id: serverPending.model_id || s.selectedModelId || 'auto',
             provider_id: serverPending.provider_id || s.selectedProviderId || 'auto',
             fusion: false,
-            web_search: false,
-            use_memory: true,
+            web_search: reconstructedMode === 'on',
+            web_search_mode: reconstructedMode,
+            use_memory: reconstructedUseMemory,
             project_id: serverPending.project_id || conv.project_id || undefined,
             project_context_debug: false,
             client_timezone_offset: new Date().getTimezoneOffset(),
@@ -1067,7 +1086,20 @@ export const useStore = create<AppState>((set, get) => {
         }
         return
       }
-      if (snap.status === 'failed' && (outcome.status === 'streaming' || !serverStatus?.found)) return
+      if (snap.status === 'failed' && (outcome.status === 'streaming' || !serverStatus?.found)) {
+        // Mesmo preservando o snapshot falho para retry, a escolha explícita do
+        // servidor corrige a cópia local divergente do pedido original.
+        if (serverStatus?.found) {
+          const correctedSnap: PendingTurnSnapshot = {
+            ...snap,
+            request: { ...snap.request, use_memory: outcome.useMemory },
+            updatedAt: Date.now(),
+          }
+          savePendingTurn(uid, correctedSnap)
+          set({ pendingTurn: correctedSnap, lastUserMessage: correctedSnap.request })
+        }
+        return
+      }
       const nextSnap: PendingTurnSnapshot = {
         ...snap,
         conversationId: outcome.conversationId,
@@ -1078,6 +1110,7 @@ export const useStore = create<AppState>((set, get) => {
         request: {
           ...snap.request,
           conversation_id: outcome.conversationId,
+          use_memory: outcome.useMemory,
         },
         updatedAt: Date.now(),
       }
@@ -2338,7 +2371,8 @@ export const useStore = create<AppState>((set, get) => {
 
   setFusionMode: (v: boolean) => set({ fusionMode: v }),
   setFusionActive: (v: boolean) => set({ fusionActive: v }),
-  setWebSearchActive: (v: boolean) => set({ webSearchActive: v }),
+  setWebSearchMode: (mode: WebSearchMode) => set({ webSearchMode: mode }),
+  setUsePersonalMemory: (enabled: boolean) => set({ usePersonalMemory: enabled }),
   setFusionStatuses: (statuses: FusionStatusEntry[], turnKey?: string | null) => {
     set((s) => {
       const effectiveKey = turnKey || s.activeStreamTurnId || null

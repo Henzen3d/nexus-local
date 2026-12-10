@@ -284,6 +284,15 @@ async def websocket_chat(ws: WebSocket):
             fusion_mode = req.get("fusion", False)
             voice_mode = bool(req.get("voice_mode", False))
 
+            if not web_search_mode_is_valid(req):
+                turn_id = parse_turn_id(req.get("turn_id"))
+                message = "web_search_mode inválido. Use auto, on ou off."
+                await ws.send_json({"type": "error", "message": message, **({"turn_id": turn_id} if turn_id else {})})
+                await ws.send_json(build_stream_end_failure(
+                    reason="invalid_request", turn_id=turn_id, message=message,
+                ))
+                continue
+
             is_auto = (model_id == "auto" or not model_id)
             if (not user_message and not attachment_ids):
                 turn_id = parse_turn_id(req.get("turn_id"))
@@ -422,6 +431,7 @@ async def _submit_supervised_turn(
                     user_message_id=user_det_id,
                     assistant_message_id=existing_answer[0],
                     status="completed",
+                    memory_enabled=1 if use_memory else 0,
                 )
                 await ws.send_json(build_stream_end_success(
                     message_id=existing_answer[0],
@@ -440,6 +450,11 @@ async def _submit_supervised_turn(
             status="accepted",
             model_id=model_id,
             provider_id=provider_id,
+            # Retomada: o modo efetivo do primeiro aceite fica gravado por
+            # (user_id, request_id); retries com campo ausente/conflitante
+            # reutilizam este valor (ver _run_turn).
+            web_search_mode=resolve_web_search_mode(req),
+            memory_enabled=1 if use_memory else 0,
         )
 
     turn_guard = proactive_service.TurnGuard()
@@ -524,6 +539,12 @@ async def _run_turn(
 ):
     user_id = user["id"]
     turn_id = parse_turn_id(req.get("turn_id"))
+    # Contrato web_search_mode (etapa 02, item 2): o campo novo tem precedência
+    # sobre o legado web_search. Normaliza a cópia local para que todas as
+    # leituras legadas a jusante vejam "on" como pedido explícito.
+    web_search_mode = resolve_web_search_mode(req)
+    if isinstance(req, dict) and req.get("web_search_mode") is not None:
+        req = {**req, "web_search": web_search_mode == "on"}
     process_started_at = turn_accepted_at if turn_accepted_at is not None else time.perf_counter()
     is_auto = (model_id == "auto" or not model_id)
     auto_route_decision = None
@@ -550,6 +571,20 @@ async def _run_turn(
             db, request_ids["user"], user_id, conversation_id, user_message,
         )
         existing_turn_state = await get_chat_turn_state(db, user_id, request_id)
+        # Retomada do mesmo pedido: o modo gravado no primeiro aceite vence o
+        # payload atual (ausente ou conflitante) — o cliente pode ter perdido
+        # o snapshot local. Registro legado sem modo (NULL) segue o payload.
+        _recorded_mode = (existing_turn_state or {}).get("web_search_mode")
+        if _recorded_mode in WEB_SEARCH_MODES:
+            web_search_mode = _recorded_mode
+            req = {**req, "web_search_mode": _recorded_mode, "web_search": _recorded_mode == "on"}
+        # Contrato use_memory (etapa 03): a escolha gravada no primeiro aceite
+        # vence o payload do retry/reconexão. NULL em registro legado segue o
+        # payload atual (padrão ligado).
+        _recorded_memory = (existing_turn_state or {}).get("memory_enabled")
+        if _recorded_memory is not None:
+            use_memory = bool(_recorded_memory)
+    memory_flag = 1 if use_memory else 0
     new_conversation = {"new_id": saved_conversation_id or request_ids["conversation"]} if request_ids else {}
     user_message_options = {"message_id": request_ids["user"]} if request_ids else {}
 
@@ -665,10 +700,12 @@ async def _run_turn(
                         img_config.model_id or "cloudflare/flux-1-schnell",
                         img_config.provider_id or "cloudflare",
                         **user_message_options,
+                        memory_eligible=memory_flag,
                     )
 
                     placeholder_msg_id, image_queued = await _queue_turn_image(
-                        ws, db, conversation_id, user_id, img_prompt, img_config, request_ids.get("image"),
+                        ws, db, conversation_id, user_id, img_prompt, img_config,
+                        request_ids.get("image"), memory_eligible=memory_flag,
                     )
                     if request_id:
                         await upsert_chat_turn_state(
@@ -682,6 +719,8 @@ async def _run_turn(
                             status="completed",
                             model_id=img_config.model_id or "cloudflare/flux-1-schnell",
                             provider_id=img_config.provider_id or "cloudflare",
+                            web_search_mode=web_search_mode,
+                            memory_enabled=memory_flag,
                         )
                     if active_turn is not None:
                         active_turn.completed_committed = True
@@ -703,15 +742,28 @@ async def _run_turn(
     raw_history = []
     history_conversation_id = conversation_id or saved_conversation_id
     if history_conversation_id:
+        manual_limit = not is_auto and not fusion_mode
         try:
-            async with db.execute(
-                """SELECT role, content FROM messages WHERE conversation_id = ?
-                   AND (? IS NULL OR rowid < (SELECT rowid FROM messages WHERE id = ?))
-                   ORDER BY created_at ASC, rowid ASC""",
-                (history_conversation_id, saved_conversation_id,
-                 request_ids.get("user")),
-            ) as cur:
-                raw_history = [{"role": r[0], "content": r[1]} for r in await cur.fetchall()]
+            if manual_limit:
+                async with db.execute(
+                    """SELECT role, content FROM messages WHERE conversation_id = ?
+                       AND (? IS NULL OR rowid < (SELECT rowid FROM messages WHERE id = ?))
+                       ORDER BY created_at DESC, rowid DESC LIMIT 4""",
+                    (history_conversation_id, saved_conversation_id,
+                     request_ids.get("user")),
+                ) as cur:
+                    rows = await cur.fetchall()
+                rows.reverse()
+                raw_history = [{"role": r[0], "content": r[1]} for r in rows]
+            else:
+                async with db.execute(
+                    """SELECT role, content FROM messages WHERE conversation_id = ?
+                       AND (? IS NULL OR rowid < (SELECT rowid FROM messages WHERE id = ?))
+                       ORDER BY created_at ASC, rowid ASC""",
+                    (history_conversation_id, saved_conversation_id,
+                     request_ids.get("user")),
+                ) as cur:
+                    raw_history = [{"role": r[0], "content": r[1]} for r in await cur.fetchall()]
         except Exception:
             raw_history = []
 
@@ -755,6 +807,8 @@ async def _run_turn(
                 user_message_id=request_ids.get("user"),
                 assistant_message_id=existing_answer[0],
                 status="completed",
+                web_search_mode=web_search_mode,
+                memory_enabled=memory_flag,
             )
             await ws.send_json(build_stream_end_success(
                 message_id=existing_answer[0], conversation_id=conversation_id,
@@ -782,6 +836,8 @@ async def _run_turn(
                     error_message=err_msg,
                     model_id=model_id,
                     provider_id=provider_id,
+                    web_search_mode=web_search_mode,
+                    memory_enabled=memory_flag,
                 )
             await ws.send_json({
                 "type": "error",
@@ -917,7 +973,9 @@ async def _run_turn(
         # ── Save user message ───────────────────────────────────────────
         t_save_user = time.perf_counter()
         user_msg_id = await save_user_message(
-            db, conversation_id, user_message, model_id, provider_id, **user_message_options,
+            db, conversation_id, user_message, model_id, provider_id,
+            **user_message_options,
+            memory_eligible=memory_flag,
         )
         req_ctx.record_phase("db_save_user_msg", t_save_user)
         turn_ref["user_msg_id"] = user_msg_id
@@ -942,7 +1000,8 @@ async def _run_turn(
         # ── Job de imagem em paralelo para pedido misto ─────────────────
         if image_job_created and img_prompt:
             await _queue_turn_image(
-                ws, db, conversation_id, user_id, img_prompt, img_config, request_ids.get("image"),
+                ws, db, conversation_id, user_id, img_prompt, img_config,
+                request_ids.get("image"), memory_eligible=memory_flag,
             )
 
         # ── Attachments ─────────────────────────────────────────────────
@@ -962,6 +1021,8 @@ async def _run_turn(
                 status="streaming",
                 model_id=model_id,
                 provider_id=provider_id,
+                web_search_mode=web_search_mode,
+                memory_enabled=memory_flag,
             )
             await ws.send_json(
                 dump_ws_event(
@@ -1152,12 +1213,24 @@ async def _run_turn(
                     proj_rev = f":prev:{p_rev_row[0]}"
         except Exception:
             pass
-    context_parts = [context_fingerprint or "default", f"proj:{active_project_id or 'none'}{proj_rev}", f"sys:{sys_digest}"]
+    evidence_coverage = req_ctx.get_memo("evidence_coverage") or {}
+    evidence_state = evidence_coverage.get("state") if isinstance(evidence_coverage, dict) else None
+    context_parts = [
+        context_fingerprint or "default",
+        f"mem:{'on' if use_memory else 'off'}",
+        f"proj:{active_project_id or 'none'}{proj_rev}",
+        f"sys:{sys_digest}",
+    ]
     if attachment_ids:
         context_parts.append(f"att:{','.join(sorted(attachment_ids))}")
     if web_search_used:
         from backend.web_search.formatter import citation_cache_scope
         context_parts.append(citation_cache_scope(web_search_sources))
+    if evidence_state in ("partial", "absent"):
+        # Turno com evidência parcial/ausente jamais reaproveita (nem grava
+        # sob) a chave de um turno completo: o namespace semântico usa este
+        # fingerprint e o exato já inclui o aviso no system prompt.
+        context_parts.append(f"evidence:{evidence_state}")
     context_fingerprint = ":".join(context_parts)
 
 
@@ -1223,6 +1296,49 @@ async def _run_turn(
         system_instruction += (
             "\nA consulta à ferramenta não retornou dados utilizáveis. Indique essa limitação "
             "ao responder a partes do pedido que exigem dados atuais.\n"
+        )
+
+    # Evidência parcial/ausente (etapa 02, item 3): só dos desfechos já
+    # observados neste turno. Busca bloqueada (off/servidor) ou não tentada
+    # nunca gera estes avisos — nada aqui afirma uma busca que não rodou.
+    if evidence_state == "partial" and evidence_coverage.get("web_not_executed") and tool_results:
+        system_instruction += (
+            "\nEVIDÊNCIA PARCIAL — BUSCA NÃO EXECUTADA POR PRAZO: parte do pedido foi confirmada "
+            "pelas ferramentas estruturadas acima, mas a busca complementar prevista para o restante "
+            "(por exemplo, alertas ou informações oficiais mencionados no pedido) não foi executada "
+            "neste turno: o prazo de evidência venceu antes dela e nenhuma consulta web foi feita "
+            "para essa parte. Informe objetivamente que esse ponto ficou sem confirmação; não afirme "
+            "que houve busca nem que o ponto foi verificado, e não declare que ele inexiste.\n"
+        )
+    elif evidence_state == "partial" and evidence_coverage.get("web_missing") and tool_results:
+        system_instruction += (
+            "\nEVIDÊNCIA PARCIAL VERIFICADA: parte do pedido foi confirmada pelas ferramentas "
+            "estruturadas acima, mas a busca web executada neste turno para a parte complementar "
+            "(por exemplo, alertas ou informações oficiais mencionados no pedido) voltou vazia ou "
+            "falhou e NÃO trouxe confirmação. Responda somente o que a evidência presente confirma "
+            "e indique claramente o que ficou sem confirmação, sem afirmar que esse ponto foi "
+            "verificado nem que ele inexiste.\n"
+        )
+    elif evidence_state == "absent" and evidence_coverage.get("web_missing"):
+        system_instruction += (
+            "\nEVIDÊNCIA AUSENTE APÓS BUSCA: a busca solicitada foi executada neste turno, mas não "
+            "retornou fontes utilizáveis (resultado vazio ou falha). Informe essa limitação com "
+            "transparência ao responder a partes que exigem fatos atuais, não apresente informações "
+            "como confirmadas por busca e não invente fontes, valores ou acontecimentos.\n"
+        )
+    elif (
+        evidence_state == "absent"
+        and evidence_coverage.get("web_not_executed")
+        and not evidence_coverage.get("web_missing")
+    ):
+        # Busca prevista vencida pelo prazo antes de executar: nada foi
+        # buscado — o modelo deve dizer isso, sem alegar fontes verificadas.
+        system_instruction += (
+            "\nEVIDÊNCIA AUSENTE — BUSCA NÃO EXECUTADA POR PRAZO: a busca prevista para este turno "
+            "não chegou a ser executada — o prazo de evidência venceu antes dela — e não há fontes "
+            "verificadas para o ponto que dependia dela. Informe objetivamente que a busca não foi "
+            "executada e que esse ponto ficou sem confirmação; não afirme que houve busca nem que o "
+            "ponto foi verificado, e não declare que ele inexiste.\n"
         )
 
     # ── Intelligent UI: configuração efetiva do turno (painel admin > .env) ─
@@ -1324,7 +1440,8 @@ async def _run_turn(
         await executar_fusion(
             user_message, history, ws, conversation_id,
             user_id,
-            force_grounding=req.get("web_search", False),
+            force_grounding=web_search_mode == "on",
+            web_search_blocked=web_search_mode == "off",
             web_search_already_done=bool(web_search_used or tool_answered_request),
             client_timezone_offset=req.get("client_timezone_offset"),
             user_msg_id=user_msg_id,
@@ -1343,6 +1460,9 @@ async def _run_turn(
             use_memory=bool(use_memory),
             bypass_cache=bool(bypass_cache),
             attachment_ids=attachment_ids,
+            memory_used=list(req_ctx.get_memo("memory_used") or []),
+            project_sources=list(req_ctx.get_memo("project_sources") or []),
+            memory_none_relevant=bool(req_ctx.get_memo("memory_none_relevant", False)),
         )
         return
 
@@ -1374,7 +1494,8 @@ async def _run_turn(
             request_context=req_ctx,
             turn_id=turn_id,
             fallback_requirements=fallback_requirements,
-            cache_response=not tool_attempted,
+            cache_response=not tool_attempted and evidence_state not in ("partial", "absent"),
+            memory_eligible=memory_flag,
         )
     except (WebSocketDisconnect, asyncio.CancelledError):
         if request_id:
@@ -1410,6 +1531,7 @@ async def _run_turn(
                 model_id=model_id,
                 provider_id=provider_id,
                 error_message=req_ctx.get_memo("turn_failure_message"),
+                memory_enabled=memory_flag,
             )
         from backend.metrics import task_benchmark_manager
         await task_benchmark_manager.record_task_async(
@@ -1507,6 +1629,7 @@ async def _run_turn(
         project_sources_json=json.dumps(project_sources_list, ensure_ascii=False) if project_sources_list else None,
         relay_status=relay_status,
         turn_status="completed",
+        memory_eligible=memory_flag,
         commit=False,
     )
     if request_id:
@@ -1523,8 +1646,11 @@ async def _run_turn(
             model_id=model_id,
             provider_id=provider_id,
             commit=False,
+            memory_enabled=memory_flag,
         )
-    if current_project_id:
+    # Etapa 03: turno com memória desligada não é aprendido como contexto do
+    # projeto (índice/síntese), mas o projeto autorizado já salvo continua.
+    if current_project_id and use_memory:
         await enqueue_background_job(
             db,
             job_type="project_turn_index",
@@ -1670,7 +1796,13 @@ async def _run_turn(
         logger.debug("[Proactive] agendamento falhou: %s", exc)
 
 
-async def _queue_turn_image(ws, db, conversation_id, user_id, prompt, config, image_id):
+async def _queue_turn_image(ws, db, conversation_id, user_id, prompt, config, image_id, *, memory_eligible: int | None = None):
+    """Enfileira a geração de imagem e grava o placeholder do assistente.
+
+    ``memory_eligible`` segue a escolha efetiva do turno: o placeholder (e as
+    atualizações do worker, que só trocam ``content``) fica inelegível quando o
+    turno foi aceito com memória desligada.
+    """
     from backend.image_gen.queue import insert_image_task
     from backend.image_gen.worker import notify_new_task
 
@@ -1685,6 +1817,7 @@ async def _queue_turn_image(ws, db, conversation_id, user_id, prompt, config, im
     message_id = await save_assistant_message(
         db, conversation_id, "Gerando imagem…", config.model_id or "cloudflare/flux-1-schnell",
         config.provider_id or "cloudflare", **({"message_id": image_id} if image_id else {}),
+        memory_eligible=memory_eligible,
     )
     task_id = await insert_image_task(
         db, conversation_id=conversation_id, user_id=user_id, message_id=message_id,
@@ -1748,6 +1881,43 @@ async def _record_web_search_telemetry(
         await log_db.close()
 
 
+WEB_SEARCH_MODES = ("auto", "on", "off")
+
+
+def resolve_web_search_mode(req) -> str:
+    """Modo efetivo de busca do pedido: ``auto`` | ``on`` | ``off``.
+
+    Precedência: ``web_search_mode`` (quando presente) vence o legado
+    ``web_search``. Sem o campo novo, o legado é preservado: ``true``
+    solicita busca (``on``); ``false``/ausente permite as rotas automáticas
+    (``auto``). Valor inválido (só alcançável por chamadores internos — a
+    entrada WS rejeita antes) bloqueia defensivamente (``off``).
+    """
+    if not isinstance(req, dict):
+        return "auto"
+    raw = req.get("web_search_mode")
+    if raw is None:
+        return "on" if req.get("web_search") else "auto"
+    if isinstance(raw, str) and raw in WEB_SEARCH_MODES:
+        return raw
+    return "off"
+
+
+def web_search_mode_is_valid(req) -> bool:
+    """True se ``web_search_mode`` está ausente/null ou em {auto,on,off}."""
+    if not isinstance(req, dict):
+        return True
+    raw = req.get("web_search_mode")
+    return raw is None or (isinstance(raw, str) and raw in WEB_SEARCH_MODES)
+
+
+# Orçamento de evidência do turno (item 5): prazo monotônico único para
+# ferramentas+busca do chat comum, propagado a primária e fallbacks.
+# Separado do orçamento da cascata de modelos (failover_total_budget em
+# resolve_request.py, relógio próprio em stream_from_llm).
+EVIDENCE_BUDGET_SECONDS = 14.0
+_TOOL_TIMEOUT_CAP_SECONDS = 5.0
+
 _TOOL_FAMILY_TITLES_PT = {
     "weather": "Consultando clima",
     "currency": "Consultando câmbio",
@@ -1796,36 +1966,234 @@ async def _resolve_turn_evidence(
                 metadata={**dict(eff.get("metadata") or {}), "reconciled": True},
             )
 
-    deadline = time.monotonic() + 14.0
+    deadline = time.monotonic() + EVIDENCE_BUDGET_SECONDS
+
+    def _evidence_remaining_s() -> float:
+        return deadline - time.monotonic()
     intents, tool_only, search_focus = plan_tool_requests(user_message)
     dependent_weather = detect_dependent_weather_after_web(user_message)
-    if intents or dependent_weather:
-        try:
-            settings_db = await get_db()
+
+    # Leituras de configuração da fase de evidência sob o MESMO deadline
+    # monotônico (item 5): saldo checado antes de cada operação nova e corte
+    # com asyncio.timeout(remaining) por leitura — leitura lenta não estoura
+    # o orçamento nem abre conexão depois do prazo. Uma conexão só serve a
+    # ferramentas + gate web e é fechada em qualquer desfecho (sucesso,
+    # timeout ou cancelamento) via _close_db_quietly.
+    #
+    # O gate do servidor memoizado é só sinal de classificação para o
+    # desfecho expirado em search(); com saldo, search() passa a
+    # configuração já lida a _resolve_web_search (reuso, sem releitura).
+    # Em web_search_mode="off" a leitura antecipada do gate é pulada: o
+    # bloqueio do cliente já é conhecido sem I/O e ferramentas independentes
+    # não são prejudicadas por ela.
+    _web_mode = resolve_web_search_mode(req)
+    _web_server_enabled: bool | None = None
+    _preloaded_web_cfg: dict | None = None
+
+    async def _close_db_quietly(db):
+        # Fecha com shield: timeout/cancelamento externo durante o close não
+        # interrompe o fechamento (a thread do aiosqlite é sempre liberada).
+        if db is None:
+            return
+        close_task = asyncio.ensure_future(db.close())
+        was_cancelled = False
+        while not close_task.done():
             try:
-                async with settings_db.execute("SELECT value FROM meta WHERE key = 'tool_auto_detection'") as cur:
-                    row = await cur.fetchone()
-                if (row and row[0] and row[0].lower() not in ("true", "1")) or not await is_tools_globally_enabled(settings_db):
+                await asyncio.shield(close_task)
+            except asyncio.CancelledError:
+                was_cancelled = True
+            except Exception:
+                break
+        if was_cancelled:
+            raise asyncio.CancelledError()
+
+    if intents or dependent_weather:
+        _settings_db = None
+        try:
+            _remaining = _evidence_remaining_s()
+            if _remaining <= 0:
+                # Sem saldo: nenhuma abertura/leitura nova começa aqui.
+                intents = []
+                dependent_weather = False
+            else:
+                async with asyncio.timeout(_remaining):
+                    _settings_db = await get_db()
+                _remaining = _evidence_remaining_s()
+                if _remaining <= 0:
                     intents = []
                     dependent_weather = False
-            finally:
-                await settings_db.close()
+                else:
+                    async with asyncio.timeout(_remaining):
+                        async with _settings_db.execute(
+                            "SELECT value FROM meta WHERE key = 'tool_auto_detection'"
+                        ) as cur:
+                            _tool_row = await cur.fetchone()
+                        _tools_disabled = bool(
+                            _tool_row and _tool_row[0]
+                            and _tool_row[0].lower() not in ("true", "1")
+                        )
+                        if not _tools_disabled:
+                            _tools_disabled = not await is_tools_globally_enabled(_settings_db)
+                    if _tools_disabled:
+                        intents = []
+                        dependent_weather = False
+                    elif _web_mode != "off":
+                        # Gate web na mesma conexão, só com saldo; falha ou
+                        # timeout aqui NÃO derruba as ferramentas já lidas.
+                        _remaining = _evidence_remaining_s()
+                        if _remaining > 0:
+                            try:
+                                async with asyncio.timeout(_remaining):
+                                    _preload_cfg = await get_web_search_config(_settings_db)
+                            except Exception:
+                                # Timeout inclusive: gate desconhecido — o
+                                # desfecho expirado em search() classifica a
+                                # busca prevista como não executada por prazo,
+                                # nunca como servidor desabilitado.
+                                _preload_cfg = None
+                            if isinstance(_preload_cfg, dict) and isinstance(_preload_cfg.get("enabled"), bool):
+                                _web_server_enabled = _preload_cfg["enabled"]
+                                _preloaded_web_cfg = _preload_cfg
+        except TimeoutError:
+            logger.warning("Leitura de configuração de ferramentas excedeu o prazo de evidência.")
+            intents = []
+            dependent_weather = False
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             logger.warning("Falha ao ler configuração de ferramentas (%s).", type(exc).__name__)
             intents = []
             dependent_weather = False
+        finally:
+            await _close_db_quietly(_settings_db)
+
+    # ── Política do turno em sombra (etapa 02): apenas observa, nunca atua.
+    # Só calcula quando o contexto traz o memo explícito (uso nos testes do
+    # runner); em produção o memo não é setado e o fluxo segue idêntico.
+    _shadow_enabled = bool(
+        request_context is not None
+        and hasattr(request_context, "get_memo")
+        and request_context.get_memo("turn_policy_shadow_enabled") is True
+    )
+    _shadow_tool_families = tuple(item.family for item in intents)
+    _shadow_attempts: list[dict[str, Any]] = []
+    _shadow_web_observations: list[dict[str, Any]] = []
+    # Desfechos web observados em todo turno (mesmos enums do observer de
+    # sombra): alimentam o estado de cobertura da evidência sem nenhuma
+    # chamada nova — só leitura do que o fluxo já decidiu/observou.
+    _web_outcomes: list[dict[str, Any]] = []
+    _shadow_primary_families = _shadow_tool_families
+    _shadow_fallback_families: tuple[str, ...] = ()
+
+    def _record_attempt(kind, family, role, attempted, outcome, conditional=False):
+        # Só registra; nunca altera o fluxo. Family/role/outcome são enums já
+        # decididos pelo fluxo real (sem texto do usuário nem da evidência).
+        if _shadow_enabled:
+            _shadow_attempts.append({
+                "kind": kind,
+                "family": family,
+                "role": role,
+                "attempted": bool(attempted),
+                "outcome": outcome,
+                "conditional": bool(conditional),
+            })
 
     async def search(*, tool_fallback=False, focus=None):
         kwargs = {"tool_fallback": tool_fallback, "search_focus": focus} if tool_fallback or focus else {}
-        try:
-            async with asyncio.timeout(max(0.01, deadline - time.monotonic())):
-                return await _resolve_web_search(
-                    ws, None, req, user_message, None, user_id, conversation_id,
-                    intent_res=intent_res, history=history, intent_routing=intent_routing,
-                    turn_ref=turn_ref, defer_telemetry=True, **kwargs,
+        role = "fallback" if tool_fallback else ("complement" if focus else "primary")
+
+        # Tentativa só existe a partir da chamada real a execute_agentic_search
+        # (fase "started" do observer). Falha antes disso = attempted=false;
+        # timeout depois disso = tentativa com desfecho "timeout", uma vez só.
+        web_state = {"started": False, "finished": False}
+
+        def _observe_web(observation):
+            obs = dict(observation or {})
+            if obs.get("phase") == "started":
+                web_state["started"] = True
+                _shadow_web_observations.append(
+                    {"role": role, "trigger_type": obs.get("trigger_type")}
                 )
+                return
+            if web_state["finished"]:
+                return
+            web_state["finished"] = True
+            _shadow_web_observations.append({"role": role, **obs})
+            _web_outcomes.append({
+                "role": role,
+                "attempted": bool(web_state["started"]),
+                "outcome": obs.get("outcome", "not_attempted"),
+            })
+            _record_attempt(
+                "web", None, role, bool(web_state["started"]),
+                obs.get("outcome", "not_attempted"),
+            )
+
+        # Prazo vencido na entrada: _resolve_web_search NÃO é chamado — a
+        # abertura do banco e a leitura de configuração dele ficam fora do
+        # prazo. O desfecho usa só sinais já disponíveis: modo do cliente,
+        # gate do servidor memoizado no início da evidência e gatilhos já
+        # calculados (manual/triagem/smart-router/complemento/fallback).
+        remaining_s = _evidence_remaining_s()
+        if remaining_s <= 0:
+            _intent_val = getattr(getattr(intent_res, "intent", None), "value", None) or str(getattr(intent_res, "intent", ""))
+            if resolve_web_search_mode(req) == "off":
+                expired_outcome = "blocked_client_off"
+            elif _web_server_enabled is False:
+                expired_outcome = "blocked_web_disabled"
+            elif (
+                tool_fallback
+                or focus
+                or resolve_web_search_mode(req) == "on"
+                or bool(getattr(intent_routing, "needs_web_search", False))
+                or _intent_val == "web_research"
+            ):
+                expired_outcome = "not_started_timeout"
+            else:
+                expired_outcome = "not_attempted"
+            _web_outcomes.append({
+                "role": role,
+                "attempted": False,
+                "outcome": expired_outcome,
+            })
+            _record_attempt("web", None, role, False, expired_outcome)
+            return False, "", [], [], None, []
+
+        async def _call_web_search():
+            return await _resolve_web_search(
+                ws, None, req, user_message, None, user_id, conversation_id,
+                intent_res=intent_res, history=history, intent_routing=intent_routing,
+                turn_ref=turn_ref, defer_telemetry=True,
+                # Observer sempre ativo: em produção só alimenta
+                # _web_outcomes (cobertura); a sombra continua gated.
+                web_shadow_observer=_observe_web,
+                evidence_deadline=deadline,
+                # Reuso da configuração já lida (dentro do prazo) na fase de
+                # evidência: _resolve_web_search não relê o gate web.
+                preloaded_search_config=_preloaded_web_cfg,
+                **kwargs,
+            )
+
+        try:
+            async with asyncio.timeout(remaining_s):
+                return await _call_web_search()
         except Exception as exc:
             logger.warning("Busca web não concluída (%s).", type(exc).__name__)
+            if not web_state["finished"]:
+                _web_outcomes.append({
+                    "role": role,
+                    "attempted": bool(web_state["started"]),
+                    "outcome": "timeout" if isinstance(exc, TimeoutError) else (
+                        "failed" if web_state["started"] else "failed_before_call"
+                    ),
+                })
+                if web_state["started"]:
+                    _record_attempt(
+                        "web", None, role, True,
+                        "timeout" if isinstance(exc, TimeoutError) else "failed",
+                    )
+                else:
+                    _record_attempt("web", None, role, False, "failed_before_call")
             return False, "", [], [], None, []
 
     def _merge_steps(web_tuple: tuple) -> tuple:
@@ -1835,14 +2203,24 @@ async def _resolve_turn_evidence(
         merged = list(w_steps or []) + list(tool_steps)
         return (w_used, w_query, w_sources, w_results, w_cfg, merged)
 
-    async def run_tools(items):
+    async def run_tools(items, role="primary", conditional=False):
         results = []
         if not items:
             return results
+        recorded_idx: set[int] = set()
+
+        def _record_tool(idx, item, attempted, outcome):
+            if idx not in recorded_idx:
+                recorded_idx.add(idx)
+                _record_attempt("tool", item.family, role, attempted, outcome, conditional)
+
         pending_items = []
+        started_idx: set[int] = set()
+        tools_db_acquired = False
         for idx, item in enumerate(items):
             if item.family in reused_by_family:
                 reused_res = reused_by_family[item.family]
+                _record_tool(idx, item, False, "reused")
                 results.append(reused_res)
                 step_title = _TOOL_FAMILY_TITLES_PT.get(item.family, f"Ferramenta: {item.family}")
                 tool_steps.append({
@@ -1858,10 +2236,24 @@ async def _resolve_turn_evidence(
             return results
 
         try:
-            async with asyncio.timeout(max(0.01, min(5.0, deadline - time.monotonic()))):
+            remaining_s = _evidence_remaining_s()
+            if remaining_s <= 0:
+                # Prazo vencido antes de despachar: cai no except abaixo,
+                # que registra cada item como não iniciado por timeout —
+                # nenhuma chamada nova é iniciada (sem mínimo de 10 ms).
+                raise TimeoutError("evidence deadline exceeded before tool dispatch")
+            batch_timeout_s = min(_TOOL_TIMEOUT_CAP_SECONDS, remaining_s)
+            batch_expiry = time.monotonic() + batch_timeout_s
+            async with asyncio.timeout(batch_timeout_s):
                 tools_db = await get_db()
+                tools_db_acquired = True
                 try:
                     for _idx, item in pending_items:
+                        if time.monotonic() >= batch_expiry:
+                            # Saldo do lote vencido entre itens: não despacha
+                            # os restantes (o except externo os registra
+                            # como não iniciados por timeout).
+                            raise TimeoutError("evidence deadline exceeded between tools")
                         step_id = f"tool-{item.family}"
                         step_title = _TOOL_FAMILY_TITLES_PT.get(item.family, f"Ferramenta: {item.family}")
                         param_hint = item.params.get("city") or item.params.get("query") or item.action
@@ -1885,12 +2277,19 @@ async def _resolve_turn_evidence(
                             })
                         except Exception:
                             pass
+                        # Tentativa só a partir da chamada real ao dispatcher:
+                        # itens ainda na fila ao expirar ficam não iniciados.
+                        started_idx.add(_idx)
                         try:
                             result = await dispatch_tool(
                                 item.family, item.params, user_id=user_id, db=tools_db, conversation_id=conversation_id,
                             )
                         except Exception as exc:
                             logger.warning("Ferramenta %s indisponível (%s).", item.family, type(exc).__name__)
+                            _record_tool(
+                                _idx, item, True,
+                                "timeout" if isinstance(exc, TimeoutError) else "failed",
+                            )
                             err_name = type(exc).__name__
                             failed_tools.append({"family": item.family, "reason": err_name})
                             tool_steps.append({
@@ -1914,6 +2313,7 @@ async def _resolve_turn_evidence(
                                 pass
                             continue
                         if result.success and result.data:
+                            _record_tool(_idx, item, True, "success")
                             results.append(result)
                             is_fallback = bool((result.metadata or {}).get("fallback"))
                             badges = [result.provider_id]
@@ -1950,6 +2350,7 @@ async def _resolve_turn_evidence(
                             except Exception:
                                 pass
                         else:
+                            _record_tool(_idx, item, True, "failed")
                             err_msg = str(result.error or "no_data")[:120]
                             failed_tools.append({"family": item.family, "reason": err_msg})
                             tool_steps.append({
@@ -1976,6 +2377,17 @@ async def _resolve_turn_evidence(
         except Exception as exc:
             logger.warning("Consulta a ferramentas não concluída (%s).", type(exc).__name__)
             for _idx, item in pending_items:
+                if _idx in started_idx:
+                    _record_tool(
+                        _idx, item, True,
+                        "timeout" if isinstance(exc, TimeoutError) else "failed",
+                    )
+                elif isinstance(exc, TimeoutError):
+                    _record_tool(_idx, item, False, "not_started_timeout")
+                elif not tools_db_acquired:
+                    _record_tool(_idx, item, False, "connection_failed")
+                else:
+                    _record_tool(_idx, item, False, "not_started")
                 if not any(st.get("id") == f"tool-{item.family}" for st in tool_steps):
                     failed_tools.append({"family": item.family, "reason": type(exc).__name__})
                     tool_steps.append({
@@ -1994,8 +2406,105 @@ async def _resolve_turn_evidence(
                         pass
         return results
 
+    def _finish_shadow(final):
+        """Registra proposta/observada em sombra no memo (sem efeitos).
+
+        A proposta usa o gatilho que o próprio ``_resolve_web_search``
+        observou (via observer) — nada de recalcular heurística aqui. A ação
+        observada vem das tentativas capturadas nos pontos de execução.
+
+        Também registra o estado de cobertura da evidência (parcial/ausente)
+        a partir dos desfechos já observados — leitura pura, sem chamadas.
+        """
+        if request_context is not None and hasattr(request_context, "set_memo"):
+            try:
+                from backend.orchestration.turn_policy import evidence_coverage_state
+
+                _web_tuple = final[0] if final and isinstance(final[0], (list, tuple)) else []
+                _results = final[1] if len(final) > 1 else []
+                _tool_attempted = bool(final[2]) if len(final) > 2 else bool(_results)
+                request_context.set_memo("evidence_coverage", evidence_coverage_state(
+                    web_outcomes=_web_outcomes,
+                    web_used=bool(_web_tuple[0]) if _web_tuple else False,
+                    has_tool_results=bool(_results),
+                    has_failed_tools=bool(failed_tools),
+                    tool_attempted=_tool_attempted,
+                ))
+            except Exception:
+                pass  # cobertura jamais quebra o turno
+        if _shadow_enabled:
+            try:
+                from backend.orchestration.turn_policy import (
+                    observed_turn_action,
+                    propose_turn_policy,
+                    shadow_divergence_reason,
+                )
+
+                web_tuple = final[0] if final and isinstance(final[0], (list, tuple)) else []
+                cfg = web_tuple[4] if len(web_tuple) > 4 else None
+                cfg_enabled = cfg.get("enabled") if isinstance(cfg, dict) else None
+                # Primeira observação web não-fallback já decide o gatilho inicial.
+                trigger = None
+                for obs in _shadow_web_observations:
+                    if obs.get("role") != "fallback" and obs.get("trigger_type"):
+                        trigger = obs["trigger_type"]
+                        break
+                smart_val = getattr(getattr(intent_res, "intent", None), "value", None)
+                if smart_val is None and intent_res is not None and getattr(intent_res, "intent", None) is not None:
+                    smart_val = str(intent_res.intent)
+                # Contrato web_search_mode: proposta em sombra espelha o mode
+                # efetivo (off bloqueia; on é pedido explícito) sem recalcular
+                # heurística — o gate real está em _resolve_web_search.
+                _mode = resolve_web_search_mode(req)
+                _client_blocked = _mode == "off"
+                _client_requested = (
+                    _mode == "on"
+                    if isinstance(req, dict) and ("web_search_mode" in req or "web_search" in req)
+                    else None
+                )
+                proposal = propose_turn_policy(
+                    client_web_search=_client_requested,
+                    client_web_blocked=_client_blocked,
+                    server_web_enabled=cfg_enabled if isinstance(cfg_enabled, bool) else None,
+                    intent_tier=getattr(intent_routing, "intent_tier", None),
+                    needs_web_search=bool(getattr(intent_routing, "needs_web_search", False)) or trigger == "pre_router_triage",
+                    smart_intent="web_research" if trigger == "auto_router" else smart_val,
+                    heuristic_should_search=trigger == "heuristic",
+                    tool_families=_shadow_tool_families,
+                    primary_tool_families=_shadow_primary_families,
+                    fallback_tool_families=_shadow_fallback_families,
+                    tool_only=bool(tool_only),
+                    search_focus=search_focus,
+                    dependent_weather=bool(dependent_weather),
+                )
+                attempts = [dict(a) for a in _shadow_attempts]
+                observed = observed_turn_action(attempts)
+                diverged = proposal.action != observed
+                request_context.set_memo("turn_policy_shadow", {
+                    # aliases legados (v1)
+                    "action": proposal.action,
+                    "reason": proposal.reason,
+                    "effective_action": observed,
+                    # formato v2: proposta × tentativas × desfechos separados
+                    "version": 2,
+                    "proposed_action": proposal.action,
+                    "proposed_reason": proposal.reason,
+                    "budget": dict(proposal.budget),
+                    "observed_action": observed,
+                    "diverged": diverged,
+                    "divergence_reason": shadow_divergence_reason(
+                        proposal.action, observed, attempts
+                    ) if diverged else None,
+                    "attempts": attempts,
+                })
+            except Exception:
+                pass  # sombra jamais altera o fluxo nem quebra o turno
+        return final
+
     # Fluxo dependente em 2 estágios: busca na web (Etapa 1) -> extrai local -> clima (Etapa 2)
     if dependent_weather:
+        _shadow_primary_families = tuple(i.family for i in intents if i.family != "weather")
+        _shadow_fallback_families = ()
         web = await search()
         web_search_results = web[3] or []
         web_sources = web[2] or []
@@ -2009,8 +2518,9 @@ async def _resolve_turn_evidence(
                 confidence=0.95,
                 raw_match=location,
             )
-            results.extend(await run_tools([chained_weather]))
+            results.extend(await run_tools([chained_weather], role="conditional", conditional=True))
         else:
+            _record_attempt("tool", "weather", "conditional", False, "blocked_location_not_validated", conditional=True)
             failed_tools.append({"family": "weather", "reason": "location_not_confirmed"})
             tool_steps.append({
                 "id": "tool-weather",
@@ -2031,19 +2541,25 @@ async def _resolve_turn_evidence(
                 })
             except Exception:
                 pass
-        return _merge_steps(web), results, True, False
+        return _finish_shadow((_merge_steps(web), results, True, False))
 
     if not intents:
-        return await search(), [], False, False
-    if tool_only and not req.get("web_search", False):
+        _shadow_primary_families = ()
+        _shadow_fallback_families = ()
+        return _finish_shadow((await search(), [], False, False))
+    if tool_only and resolve_web_search_mode(req) != "on":
+        _shadow_primary_families = tuple(i.family for i in intents)
+        _shadow_fallback_families = ()
         results = await run_tools(intents)
         web = (False, "", [], [], None, []) if results else await search(tool_fallback=True)
-        return _merge_steps(web), results, True, bool(results)
+        return _finish_shadow((_merge_steps(web), results, True, bool(results)))
 
     # Search-like tools can replace a failed web search. Structured sources
     # answer independent parts and can run while the web search is in progress.
     web_alternatives = [item for item in intents if item.family in ("news", "knowledge")]
     primary_tools = [item for item in intents if item not in web_alternatives]
+    _shadow_primary_families = tuple(i.family for i in primary_tools)
+    _shadow_fallback_families = tuple(i.family for i in web_alternatives)
     if search_focus:
         results = await run_tools(primary_tools)
         if len(results) == len(primary_tools):
@@ -2053,8 +2569,11 @@ async def _resolve_turn_evidence(
     else:
         web, results = await asyncio.gather(search(), run_tools(primary_tools))
     if web_alternatives and not web[0]:
-        results.extend(await run_tools(web_alternatives))
-    return _merge_steps(web), results, bool(primary_tools or (web_alternatives and not web[0])), False
+        results.extend(await run_tools(web_alternatives, role="fallback"))
+    elif web_alternatives and web[0]:
+        for alt in web_alternatives:
+            _record_attempt("tool", alt.family, "fallback", False, "skipped_web_succeeded")
+    return _finish_shadow((_merge_steps(web), results, bool(primary_tools or (web_alternatives and not web[0])), False))
 
 
 async def _resolve_web_search(
@@ -2066,28 +2585,63 @@ async def _resolve_web_search(
     defer_telemetry: bool = False,
     tool_fallback: bool = False,
     search_focus: str | None = None,
+    web_shadow_observer=None,
+    evidence_deadline: float | None = None,
+    preloaded_search_config: dict | None = None,
 ) -> tuple[bool, str, list, list, dict | None, list]:
     """Resolve e executa web search se aplicável.
 
     Returns (web_search_used, web_search_query, web_search_sources,
              search_results, search_config, process_steps).
     """
-    web_search_requested = req.get("web_search", False)
+    # Contrato web_search_mode: "on" (ou legado web_search=true) solicita;
+    # "off" bloqueia primária, fallback e complemento — o gate do servidor
+    # (search_config.enabled, abaixo) continua prevalecendo em todos os modos.
+    web_search_mode = resolve_web_search_mode(req)
+    web_search_requested = web_search_mode == "on"
     web_search_used = False
     web_search_query = ""
     web_search_sources: list = []
     search_results: list = []
     process_steps: list[dict] = []
 
+    def _shadow_notify(payload):
+        # Sombra: só reporta; observer None (produção) é no-op total.
+        if web_shadow_observer is not None:
+            try:
+                web_shadow_observer(payload)
+            except Exception:
+                pass
+
     owns_db = db is None
-    search_db = await get_db() if owns_db else db
     try:
-        search_config = await get_web_search_config(search_db)
+        search_db = await get_db() if owns_db else db
+    except Exception:
+        _shadow_notify({"phase": "finished", "trigger_type": None,
+                        "attempted": False, "outcome": "connection_failed"})
+        raise
+    try:
+        try:
+            if isinstance(preloaded_search_config, dict):
+                # Reuso da configuração já lida na fase de evidência (dentro
+                # do prazo): nenhuma releitura. Cópia rasa para não vazar
+                # telemetria/fontes de uma busca para outra no mesmo turno.
+                search_config = dict(preloaded_search_config)
+            else:
+                search_config = await get_web_search_config(search_db)
+        except Exception:
+            _shadow_notify({"phase": "finished", "trigger_type": None,
+                            "attempted": False, "outcome": "config_read_failed"})
+            raise
 
         should_do_search = False
         trigger_type = None
+        search_failed = False
+        search_timed_out = False
+        search_call_started = False
+        search_expired_before_call = False
 
-        if search_config and search_config["enabled"]:
+        if search_config and search_config["enabled"] and web_search_mode != "off":
             intent_val = getattr(getattr(intent_res, "intent", None), "value", None) or str(getattr(intent_res, "intent", ""))
             is_trivial = bool(intent_routing and getattr(intent_routing, "intent_tier", None) == "trivial")
 
@@ -2112,11 +2666,22 @@ async def _resolve_web_search(
                         should_do_search = True
                         trigger_type = "heuristic"
 
-        if should_do_search:
+        # Prazo de evidência vencido DEPOIS da decisão: busca prevista, mas
+        # não executada (sem search_start/agente, attempted=false). Fica
+        # depois do gate do servidor/off para preservar blocked_*.
+        if should_do_search and evidence_deadline is not None and time.monotonic() >= evidence_deadline:
+            search_expired_before_call = True
+
+        if should_do_search and not search_expired_before_call:
             search_message = search_focus or user_message
             pre_queries = getattr(intent_routing, "search_queries", None) if intent_routing and not search_focus else None
             web_search_query = pre_queries[0] if pre_queries else search_message
-            await ws.send_json({"type": "search_start", "query": web_search_query})
+            try:
+                await ws.send_json({"type": "search_start", "query": web_search_query})
+            except Exception:
+                _shadow_notify({"phase": "finished", "trigger_type": trigger_type,
+                                "attempted": False, "outcome": "failed_before_call"})
+                raise
 
             async def send_ws_event(evt: dict):
                 if evt.get("type") == "process_step_start":
@@ -2148,6 +2713,10 @@ async def _resolve_web_search(
                     intent_routing=intent_routing,
                     web_search_requested=bool(web_search_requested),
                 )
+                # Ponto real da tentativa: a partir daqui execute_agentic_search
+                # é chamado de fato (timeout/falha registram attempted=true).
+                search_call_started = True
+                _shadow_notify({"phase": "started", "trigger_type": trigger_type})
                 agent_result = await execute_agentic_search(
                     search_message, search_db, search_config,
                     on_event=send_ws_event,
@@ -2165,42 +2734,49 @@ async def _resolve_web_search(
                     search_config["_metrics"] = search_metrics
 
                 if search_results or scraped_pages:
-                    web_search_used = True
-
                     # Constrói lista canônica de fontes com numeração estável 1..N (T4.2)
                     from backend.web_search.formatter import build_canonical_sources
                     web_search_sources = build_canonical_sources(search_results, scraped_pages)
-                    results_count = search_metrics.get("results_returned", len(search_results))
 
-                    if search_config is not None:
-                        search_config["scraped_pages"] = scraped_pages
-                        search_config["canonical_sources"] = web_search_sources
-                        search_config["_telemetry"] = {
-                            "primary_query": primary_query,
-                            "trigger_type": trigger_type,
-                            "results_count": results_count,
-                        }
+                    # Só fontes descartadas pela lista canônica: a tentativa
+                    # segue registrada (query/passos/desfecho "empty" tentado),
+                    # mas não há evidência utilizável — ``web_search_used``
+                    # fica False para o turno valer como ausente/parcial a
+                    # montante, sem fonte exibida nem bloco de pesquisa.
+                    if web_search_sources:
+                        web_search_used = True
+                        results_count = search_metrics.get("results_returned", len(search_results))
 
-                    if not defer_telemetry:
-                        actual_conv_id = (turn_ref.get("conversation_id") if turn_ref else None) or conversation_id
-                        actual_msg_id = (turn_ref.get("user_msg_id") if turn_ref else None) or user_msg_id
-                        try:
-                            await _record_web_search_telemetry(
-                                conversation_id=actual_conv_id,
-                                message_id=actual_msg_id,
-                                query=primary_query,
-                                trigger_type=trigger_type,
-                                results_count=results_count,
-                                user_id=user_id,
-                            )
-                        except Exception as tel_err:
-                            logger.warning(
-                                "[chat] Falha ao gravar telemetria de busca web (%s)",
-                                type(tel_err).__name__,
-                                extra={"user_id": user_id, "conversation_id": actual_conv_id},
-                            )
-            except Exception:
+                        if search_config is not None:
+                            search_config["scraped_pages"] = scraped_pages
+                            search_config["canonical_sources"] = web_search_sources
+                            search_config["_telemetry"] = {
+                                "primary_query": primary_query,
+                                "trigger_type": trigger_type,
+                                "results_count": results_count,
+                            }
+
+                        if not defer_telemetry:
+                            actual_conv_id = (turn_ref.get("conversation_id") if turn_ref else None) or conversation_id
+                            actual_msg_id = (turn_ref.get("user_msg_id") if turn_ref else None) or user_msg_id
+                            try:
+                                await _record_web_search_telemetry(
+                                    conversation_id=actual_conv_id,
+                                    message_id=actual_msg_id,
+                                    query=primary_query,
+                                    trigger_type=trigger_type,
+                                    results_count=results_count,
+                                    user_id=user_id,
+                                )
+                            except Exception as tel_err:
+                                logger.warning(
+                                    "[chat] Falha ao gravar telemetria de busca web (%s)",
+                                    type(tel_err).__name__,
+                                    extra={"user_id": user_id, "conversation_id": actual_conv_id},
+                                )
+            except Exception as exc:
                 search_failed = True
+                search_timed_out = isinstance(exc, TimeoutError)
                 logger.error(
                     "agentic web search failed",
                     exc_info=True,
@@ -2222,6 +2798,36 @@ async def _resolve_web_search(
                     "status": "completed",
                 })
 
+        # Sombra (etapa 02): desfecho a partir dos sinais já decididos acima.
+        # ``attempted`` só é true se execute_agentic_search foi realmente
+        # chamado (search_call_started); falha antes disso não é tentativa.
+        if web_shadow_observer is not None:
+            if not search_call_started:
+                if not should_do_search:
+                    if web_search_mode == "off":
+                        _outcome = "blocked_client_off"
+                    elif isinstance(search_config, dict) and not search_config.get("enabled"):
+                        _outcome = "blocked_web_disabled"
+                    else:
+                        _outcome = "not_attempted"
+                elif search_expired_before_call:
+                    _outcome = "not_started_timeout"
+                else:
+                    _outcome = "failed_before_call"
+            elif web_search_used:
+                _outcome = "success"
+            elif search_timed_out:
+                _outcome = "timeout"
+            elif search_failed:
+                _outcome = "failed"
+            else:
+                _outcome = "empty"
+            _shadow_notify({
+                "phase": "finished",
+                "trigger_type": trigger_type,
+                "attempted": bool(search_call_started),
+                "outcome": _outcome,
+            })
         return web_search_used, web_search_query, web_search_sources, search_results, search_config, process_steps
     finally:
         if owns_db and search_db is not None:
