@@ -9,6 +9,20 @@
 3. Use um job persistente de pesquisa com estados `draft`, `queued`, `running`, `completed`, `partial`, `failed` e `cancelled`. Especifique antes de implementar as transições e os motivos. Reuse padrões de idempotência, claim, lease e recuperação de `background_jobs.py` e do `TurnRunner`. O worker de background já tem regras de deferimento durante turnos ativos; verifique se o executor escolhido mantém a pesquisa independente do chat comum. Prenda revisão do plano, orçamento e configuração ao job. O início precisa ter chave de idempotência escopada ao dono. Em retomada, recupere o estado pelo backend, encerre ou reencaminhe leases expirados com prazo original preservado e descarte resultados de um lease vencido. Grave resultado/terminal de forma atômica com proteção contra dupla finalização. Cancelamento e conclusão concorrem pela mesma transição; o vencedor define o resultado.
 4. Defina endpoints autenticados de criar/editar plano, iniciar, consultar e cancelar usando o contrato REST existente como padrão para esse MVP. Retorne 404 fora do dono/escopo e revalide acesso ao gravar ou ler o resultado. Use polling limitado quando a tela estiver aberta com retomada por ID. A integração pode aproveitar os componentes de progresso do chat sem acoplar o job a um socket ativo. Quando houver persistência nova, siga `init_db()` e regras de migração incremental em AGENTS.md. Preserve a autorização também quando conversa/projeto associado for removido durante uma pesquisa.
 
+### Contrato implementado (04A)
+
+- Base: `/api/deep-research/plans`, autenticada; fora do dono/escopo ⇒ `404`.
+  - `POST /` cria o rascunho (`objective`, `questions`, `scope`, `allowed_domains` opcionais e referências opcionais de conversa/projeto do dono) ⇒ `201`.
+  - `GET /{id}` consulta estado, progresso, orçamento e resultado publicado.
+  - `PATCH /{id}` edita somente `draft` e incrementa `plan.revision`.
+  - `POST /{id}/start` exige `{revision, idempotency_key}`; congela plano, política de rede e limites no aceite. Transição nova ⇒ `202`; replay idempotente do mesmo pedido ⇒ `200` com o mesmo job/deadline.
+  - `POST /{id}/cancel` cancela atomicamente; cancelamento e conclusão disputam a mesma transição.
+- Estados: `draft → queued → running → completed|partial|failed`; `draft|queued|running → cancelled`. Somente `completed`/`partial` publicam relatório; `failed`/`cancelled` não publicam relatório.
+- Orçamento inicial congelado no início: 3 rodadas, 8 consultas, 12 URLs lidas, 1 pesquisa ativa/usuário, 120 s no total, até 2 chamadas de modelo e 8.000 tokens. Rodadas extras só nascem de lacunas explícitas (`uncovered_question`/`conflicting_sources`).
+- Flag: `DEEP_RESEARCH_ENABLED`/meta `deep_research_enabled`, desligada por padrão. Desligar bloqueia criar/editar/iniciar, mas preserva consulta/cancelamento do dono e o worker continua drenando jobs já aceitos.
+- Execução independente do chat e do Assistente Proativo; consultas derivam apenas do plano aceito (sem histórico/memória). Leitor somente web pública, com revalidação do destino a cada redirect.
+- Retomada recarrega fontes, lacunas, cobertura, rodadas, consultas e leituras persistidas (prazo original e contadores preservados); com o orçamento esgotado, finaliza a partir da evidência disponível (`partial` havendo lacunas). A recuperação de lease vencido só recolhe/encerra se o snapshot dono+expiração ainda for o vigente, sem invalidar lease novo de outro worker. Busca, leitura e síntese só são despachadas após reserva aceita sob o lease atual e dentro do prazo; cancelamento antes da reserva da síntese resulta em zero chamadas ao modelo. Citações da síntese são validadas contra a lista canônica (inválida ⇒ relatório determinístico). O filtro congelado de domínios é aplicado antes de cada requisição do leitor, inclusive após redirects.
+
 ## Corte 04B — Interface e relatório
 
 1. Integre a ação de pesquisa ao compositor via ponto existente. Apresente plano e limites essenciais, uma ação de início, status objetivos e o botão de cancelamento. Reaproveite o painel de fontes e a sequência de execução para consultas/leituras e estado parcial. Preserve teclado, tema e mobile.

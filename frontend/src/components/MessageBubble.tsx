@@ -23,6 +23,7 @@ import { useIntelligentUiEnabled } from '../ui/hooks/useIntelligentUi'
 import { ExecutionSequence } from './ExecutionSequence'
 import { mergeProcessTree } from '../lib/processTree'
 import { SourceShelf } from './SourceShelf'
+import { DeepResearchReportCard } from './DeepResearchReportCard'
 import { GeneratedImage } from './ImageLightbox'
 import { createCitationLinkComponent } from '../lib/citationLink'
 import { stripDuplicateTrailingSources } from '../lib/sourceCards'
@@ -888,7 +889,9 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
                 />
               ) : null}
 
-              {displayedContent ? (
+              {message.kind === 'deep_research' && message.deep_research ? (
+                <DeepResearchReportCard payload={message.deep_research} />
+              ) : displayedContent ? (
                 <div className="assistant-response">
                   <MemoizedMarkdownBody content={displayedContent} sources={message.web_search_sources} />
                 </div>
@@ -926,7 +929,7 @@ export const MessageBubble = React.memo(function MessageBubble({ message }: Prop
                 </div>
               ) : null}
 
-              {message.role === 'assistant' && message.web_search_sources && message.web_search_sources.length > 0 && (
+              {message.kind !== 'deep_research' && message.role === 'assistant' && message.web_search_sources && message.web_search_sources.length > 0 && (
                 <SourceShelf sources={message.web_search_sources} />
               )}
 

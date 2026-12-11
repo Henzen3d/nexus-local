@@ -223,6 +223,23 @@ def _is_private_ip(ip_str: str) -> bool:
     )
 
 
+def _url_allowed_by_domain_filter(url: str, allowed_domains=None) -> bool:
+    """Filtro congelado de domínios, aplicado antes de cada requisição (inclusive redirects)."""
+    if not allowed_domains:
+        return True
+    try:
+        host = (urlparse(url).hostname or "").strip("[]").lower().rstrip(".")
+    except Exception:
+        return False
+    if not host:
+        return False
+    for raw in allowed_domains:
+        domain = str(raw or "").strip().lower().rstrip(".").strip("[]")
+        if domain and (host == domain or host.endswith("." + domain)):
+            return True
+    return False
+
+
 def is_public_url_candidate(url: str) -> bool:
     """Validação síncrona rápida de URL pública (sem DNS): bloqueia esquemas não-HTTP, localhost e IPs privados."""
     try:
@@ -274,11 +291,14 @@ async def is_safe_public_url(url: str) -> bool:
     return not any(_is_private_ip(a) for a in addrs)
 
 
-async def fetch_page_content(url: str, timeout: float = 6.0) -> dict | None:
+async def fetch_page_content(url: str, timeout: float = 6.0, allowed_domains=None) -> dict | None:
     """Faz requisição HTTP assíncrona com timeout estrito e extrai o conteúdo.
 
     Redirects são seguidos manualmente para revalidar cada destino contra a
-    lista de IPs privados (um 302 para http://169.254.169.254 não passa).
+    lista de IPs privados (um 302 para http://169.254.169.254 não passa) e,
+    quando informado, contra o filtro congelado de domínios — a checagem roda
+    antes de cada requisição, de modo que um destino fora do filtro (inclusive
+    via redirect) nunca recebe uma chamada.
     """
     try:
         current = url
@@ -289,6 +309,9 @@ async def fetch_page_content(url: str, timeout: float = 6.0) -> dict | None:
             verify=False,
         ) as client:
             for _hop in range(_MAX_REDIRECTS + 1):
+                if not _url_allowed_by_domain_filter(current, allowed_domains):
+                    logger.debug(f"[reader] URL fora do filtro de domínios: {current}")
+                    return None
                 if not await is_safe_public_url(current):
                     logger.debug(f"[reader] URL bloqueada por política anti-SSRF: {current}")
                     return None
@@ -327,7 +350,7 @@ async def fetch_page_content(url: str, timeout: float = 6.0) -> dict | None:
         return None
 
 
-async def deep_read_target(url: str, max_sub_articles: int = 3, timeout: float = 6.0) -> dict | None:
+async def deep_read_target(url: str, max_sub_articles: int = 3, timeout: float = 6.0, allowed_domains=None) -> dict | None:
     """
     Lê a página principal e, se ``max_sub_articles > 0`` e encontrar artigos sem data definida,
     faz um fetch rápido nos primeiros links para capturar as datas preservando o índice original.
@@ -335,7 +358,8 @@ async def deep_read_target(url: str, max_sub_articles: int = 3, timeout: float =
     import time
 
     t_deadline = time.monotonic() + max(0.2, float(timeout))
-    main_page = await fetch_page_content(url, timeout=max(0.2, float(timeout)))
+    _fetch_kwargs = {"allowed_domains": allowed_domains} if allowed_domains is not None else {}
+    main_page = await fetch_page_content(url, timeout=max(0.2, float(timeout)), **_fetch_kwargs)
     if not main_page:
         return None
 
@@ -351,7 +375,7 @@ async def deep_read_target(url: str, max_sub_articles: int = 3, timeout: float =
         indexed_tasks: list[tuple[int, asyncio.Task]] = []
         for orig_idx, art in enumerate(articles[:max_sub_articles]):
             if not art.get("date") and art.get("url"):
-                indexed_tasks.append((orig_idx, asyncio.create_task(fetch_page_content(art["url"], timeout=sub_timeout))))
+                indexed_tasks.append((orig_idx, asyncio.create_task(fetch_page_content(art["url"], timeout=sub_timeout, **_fetch_kwargs))))
 
         if indexed_tasks:
             raw_tasks = [t for _, t in indexed_tasks]

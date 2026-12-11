@@ -22,6 +22,7 @@ from backend.routers.artifacts import router as artifacts_router
 from backend.routers.attachments import router as attachments_router, files_router as attachment_files_router
 from backend.routers.vision_relay import router as vision_relay_router
 from backend.routers.web_search import router as web_search_router
+from backend.routers.deep_research import router as deep_research_router
 from backend.routers.families import router as families_router
 from backend.routers.dashboard import router as dashboard_router
 
@@ -71,6 +72,7 @@ app.include_router(attachments_router)
 app.include_router(attachment_files_router)
 app.include_router(vision_relay_router)
 app.include_router(web_search_router)
+app.include_router(deep_research_router)
 app.include_router(families_router)
 app.include_router(dashboard_router)
 app.include_router(ranking_router)
@@ -535,6 +537,27 @@ async def recover_interrupted_proactive():
         logger.error("[Proactive Startup Recovery] erro ao recuperar insights interrompidos:", exc_info=e)
 
 
+async def recover_interrupted_deep_research():
+    """04A: leases de pesquisa de um processo anterior voltam para a fila com o
+    deadline original preservado; vencidos são encerrados a partir do progresso."""
+    try:
+        from backend.deep_research import recover_interrupted_jobs
+
+        recovered = await recover_interrupted_jobs(force_running=True)
+        if recovered:
+            logger.warning("[DeepResearch Startup Recovery] %d job(s) recuperado(s)/encerrado(s)", recovered)
+    except Exception as e:
+        logger.error("[DeepResearch Startup Recovery] erro ao recuperar pesquisas:", exc_info=e)
+
+
+async def run_deep_research_worker():
+    """Worker dedicado (04A): drena jobs aceitos mesmo com a flag desligada e
+    nunca aguarda turnos de chat — os orçamentos são independentes."""
+    from backend.deep_research import run_worker_loop
+
+    await run_worker_loop()
+
+
 async def run_tool_maintenance_job():
     """Libera cotas expiradas de ferramentas e limpa cache expirado a cada 5 min."""
     from backend.database import get_db
@@ -594,6 +617,7 @@ async def startup():
         logger.warning("[SQLite Boot] Não foi possível rodar integrity_check: %s", _ie)
     await recover_interrupted_dreams()
     await recover_interrupted_proactive()
+    await recover_interrupted_deep_research()
     try:
         from backend.database import recover_interrupted_chat_turns
         turn_rec = await recover_interrupted_chat_turns()
@@ -637,6 +661,7 @@ async def startup():
         run_dream_consolidation_job(),
         run_project_memory_synthesis_job(),
         run_proactive_housekeeping_job(),
+        run_deep_research_worker(),
         run_tool_maintenance_job(),
         run_public_apis_weekly_sync_job(),
     ):

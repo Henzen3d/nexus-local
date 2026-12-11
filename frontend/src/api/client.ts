@@ -877,6 +877,36 @@ export const api = {
   getProactiveCompanionPair: () =>
     fetchJSON<{ ok: boolean; pair_code: string; selected_pet: string; expires_in_seconds: number; companion_url: string }>('/proactive/companion/pair'),
 
+  // ── Pesquisa aprofundada (04B) ───────────────────────────────────
+  getDeepResearchSettings: () =>
+    fetchJSON<import('../types').DeepResearchSettings>('/deep-research/settings'),
+  createDeepResearchPlan: (data: import('../types').DeepResearchCreateInput) =>
+    fetchJSON<import('../types').DeepResearchJob>('/deep-research/plans', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getDeepResearchPlan: (id: string) =>
+    fetchJSON<import('../types').DeepResearchJob>(`/deep-research/plans/${encodeURIComponent(id)}`),
+  /** Histórico servidor das pesquisas da conversa (mais recentes primeiro). */
+  listDeepResearchConversationPlans: (conversationId: string) =>
+    fetchJSON<import('../types').DeepResearchJob[]>(
+      `/deep-research/conversations/${encodeURIComponent(conversationId)}/plans`,
+    ),
+  updateDeepResearchPlan: (id: string, data: import('../types').DeepResearchUpdateInput) =>
+    fetchJSON<import('../types').DeepResearchJob>(`/deep-research/plans/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  startDeepResearchPlan: (id: string, data: { revision: number; idempotency_key: string }) =>
+    fetchJSON<import('../types').DeepResearchJob>(`/deep-research/plans/${encodeURIComponent(id)}/start`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  cancelDeepResearchPlan: (id: string) =>
+    fetchJSON<import('../types').DeepResearchJob>(`/deep-research/plans/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+    }),
+
   // ── Ferramentas & APIs Públicas (Free APIs) ──────────────────────
   executeCode: (language: string, code: string, stdin = '') =>
     fetchJSON<{

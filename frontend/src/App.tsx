@@ -205,6 +205,8 @@ export default function App() {
       loadTtsPrefs().catch(() => {})
       // Intelligent UI: flag e hosts de imagem vêm do servidor (painel > .env)
       useStore.getState().loadIntelligentUiConfig()
+      // Pesquisa aprofundada: flag vem do servidor (painel > .env)
+      useStore.getState().loadDeepResearchSettings()
     }
   }, [token, hydrateProfileFromServer])
 

@@ -14,6 +14,7 @@ import {
   FolderOpen,
   FolderPlus,
   Brain,
+  Telescope,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from '../store/useStore'
@@ -33,6 +34,14 @@ interface PlusActionMenuProps {
   hasText: boolean
   enhancerReady: boolean
   disabled?: boolean
+  /** Pesquisa aprofundada (04B): abre o painel de plano. */
+  onOpenDeepResearch?: () => void
+  /**
+   * Há pesquisas existentes conhecidas (refs locais semeadas pelo histórico).
+   * Com a flag desligada o item permanece para consultar/cancelar; criar/iniciar
+   * continua bloqueado no painel e no servidor.
+   */
+  hasExistingDeepResearch?: boolean
 }
 
 export function PlusActionMenu({
@@ -48,6 +57,8 @@ export function PlusActionMenu({
   hasText,
   enhancerReady,
   disabled = false,
+  onOpenDeepResearch,
+  hasExistingDeepResearch = false,
 }: PlusActionMenuProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -67,7 +78,13 @@ export function PlusActionMenu({
     usePersonalMemory,
     setUsePersonalMemory,
     uiLevel,
+    deepResearchSettings,
   } = useStore()
+
+  // Pesquisa aprofundada (04B): visível com a flag ligada OU quando já existem
+  // pesquisas do dono (consultar/cancelar preservados no rollback por flag).
+  const showDeepResearch =
+    Boolean(onOpenDeepResearch) && (deepResearchSettings?.enabled === true || hasExistingDeepResearch)
 
   const webSearchOptions: { mode: WebSearchMode; icon: typeof Globe; label: string; desc: string }[] = [
     {
@@ -435,6 +452,34 @@ export function PlusActionMenu({
         </div>
       </button>
 
+      {/* Pesquisa aprofundada (04B): plano editável + relatório durável */}
+      {showDeepResearch && (
+        <button
+          type="button"
+          className="plus-menu-item touch-target"
+          onClick={() => {
+            setOpen(false)
+            onOpenDeepResearch?.()
+          }}
+          role="menuitem"
+          aria-label={t('deepResearch.menuLabel', { defaultValue: 'Pesquisa aprofundada' })}
+        >
+          <span className="plus-menu-item-icon">
+            <Telescope size={18} strokeWidth={1.8} />
+          </span>
+          <div className="plus-menu-item-content">
+            <span className="plus-menu-item-label">
+              {t('deepResearch.menuLabel', { defaultValue: 'Pesquisa aprofundada' })}
+            </span>
+            <span className="plus-menu-item-sub">
+              {t('deepResearch.menuSub', {
+                defaultValue: 'Plano editável, fontes e relatório com citações',
+              })}
+            </span>
+          </div>
+        </button>
+      )}
+
       <div className="plus-menu-divider" />
 
       {/* 4. Busca na web: modo do turno (automática / neste turno / desligada) */}
@@ -750,7 +795,28 @@ export function PlusActionMenu({
           </button>
         )}
 
-        {/* 8. Melhorar prompt */}
+        {/* Pesquisa aprofundada (04B) */}
+        {showDeepResearch && (
+          <button
+            type="button"
+            className="plus-mobile-item touch-target"
+            onClick={() => {
+              setOpen(false)
+              onOpenDeepResearch?.()
+            }}
+            role="menuitem"
+            aria-label={t('deepResearch.menuLabel', { defaultValue: 'Pesquisa aprofundada' })}
+          >
+            <div className="plus-mobile-item-icon-badge">
+              <Telescope size={19} strokeWidth={1.9} />
+            </div>
+            <span className="plus-mobile-item-label">
+              {t('deepResearch.menuLabel', { defaultValue: 'Pesquisa aprofundada' })}
+            </span>
+          </button>
+        )}
+
+        {/* Melhorar prompt */}
         <button
           type="button"
           className="plus-mobile-item touch-target"

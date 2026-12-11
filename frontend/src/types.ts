@@ -199,9 +199,156 @@ export interface Message {
   ui_dropped?: number
   ui_blocks?: UiEnvelope | null
   /** Assistente proativo (F2): bolha gerada sem pedido do usuário */
-  kind?: 'normal' | 'proactive'
+  kind?: 'normal' | 'proactive' | 'deep_research'
   proactive_insight_id?: string | null
   insight?: ProactiveInsight | null
+  /** Pesquisa aprofundada (04B): cartão do relatório durável do job */
+  deep_research_job_id?: string | null
+  deep_research?: DeepResearchReportPayload | null
+}
+
+// ─── Pesquisa aprofundada (04B) ──────────────────────────────────────────────
+
+export type DeepResearchStatus =
+  | 'draft'
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'partial'
+  | 'failed'
+  | 'cancelled'
+
+/** Efetivo do servidor (`GET /api/deep-research/settings`). */
+export interface DeepResearchSettings {
+  enabled: boolean
+  limits: Record<string, number>
+}
+
+export interface DeepResearchPlan {
+  objective: string
+  questions: string[]
+  scope: string
+  allowed_domains: string[]
+  revision: number
+}
+
+export interface DeepResearchBudgetUsed {
+  rounds: number
+  queries: number
+  urls: number
+  model_calls: number
+  tokens: number
+}
+
+export interface DeepResearchBudget {
+  limits: Record<string, number>
+  used: DeepResearchBudgetUsed
+}
+
+export interface DeepResearchGap {
+  code: string
+  question?: string
+  source_indexes?: number[]
+}
+
+export interface DeepResearchCoverageItem {
+  question: string
+  supporting_source_indexes?: number[]
+}
+
+export interface DeepResearchRound {
+  round?: number
+  queries?: string[]
+  [key: string]: unknown
+}
+
+export interface DeepResearchProgress {
+  sources?: WebSearchSource[]
+  gaps?: DeepResearchGap[]
+  coverage?: DeepResearchCoverageItem[]
+  rounds?: DeepResearchRound[]
+  queries_executed?: string[]
+  read_urls?: string[]
+}
+
+export interface DeepResearchMetrics {
+  rounds_used: number
+  queries_used: number
+  urls_used: number
+  model_calls_used: number
+  tokens_used: number
+  elapsed_ms: number
+}
+
+export interface DeepResearchResult {
+  report: string | null
+  sources: WebSearchSource[]
+  gaps: DeepResearchGap[]
+  coverage: DeepResearchCoverageItem[]
+  rounds: DeepResearchRound[]
+  metrics: DeepResearchMetrics
+  generated_at?: string | null
+}
+
+export interface DeepResearchJob {
+  id: string
+  user_id: string
+  conversation_id: string | null
+  project_id: string | null
+  plan: DeepResearchPlan
+  frozen_plan: DeepResearchPlan | null
+  config: {
+    version?: number
+    limits: Record<string, number>
+    network?: Record<string, unknown>
+  }
+  status: DeepResearchStatus
+  status_reason: string | null
+  error_code: string | null
+  budget: DeepResearchBudget
+  attempts: number
+  progress: DeepResearchProgress
+  result: DeepResearchResult | null
+  started_at: string | null
+  deadline_at: string | null
+  created_at: string | null
+  updated_at: string | null
+  completed_at: string | null
+  cancelled_at: string | null
+}
+
+export interface DeepResearchCreateInput {
+  objective: string
+  questions: string[]
+  scope: string
+  allowed_domains?: string[]
+  conversation_id?: string | null
+  project_id?: string | null
+}
+
+export interface DeepResearchUpdateInput {
+  objective?: string
+  questions?: string[]
+  scope?: string
+  allowed_domains?: string[]
+  conversation_id?: string | null
+  project_id?: string | null
+  revision?: number
+}
+
+/** Snapshot embutido na bolha da conversa (kind='deep_research'). */
+export interface DeepResearchReportPayload {
+  status: DeepResearchStatus
+  /** Projeto gravado no job (capturado na inserção) — reconciliation na troca de projeto. */
+  project_id?: string | null
+  objective?: string
+  report: string | null
+  sources: WebSearchSource[]
+  gaps: DeepResearchGap[]
+  coverage: DeepResearchCoverageItem[]
+  metrics?: DeepResearchMetrics | null
+  error_code?: string | null
+  generated_at?: string | null
 }
 
 // ─── Assistente proativo (F2) ────────────────────────────────────────────────

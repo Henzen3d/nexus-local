@@ -7,6 +7,8 @@ import { clearComposerDraft, loadComposerDraft, saveComposerDraft } from '../lib
 import { ModelSelector } from './ModelSelector'
 import { SimpleModeSelector } from './SimpleModeSelector'
 import { PlusActionMenu } from './PlusActionMenu'
+import { DeepResearchPanel } from './DeepResearchPanel'
+import { loadPersistedJobs } from '../lib/deepResearch'
 import { AttachmentChip } from './AttachmentChip'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { useVisualViewportOffset } from '../hooks/useVisualViewportOffset'
@@ -42,6 +44,9 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [isMultiline, setIsMultiline] = useState(false)
   const [resolvingRoute, setResolvingRoute] = useState(false)
+  // Pesquisa aprofundada (04B): painel + retomada por ID persistido
+  const [deepResearchOpen, setDeepResearchOpen] = useState(false)
+  const [deepResearchResumeId, setDeepResearchResumeId] = useState<string | null>(null)
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -407,6 +412,26 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
     useStore.getState().setView('library')
   }
 
+  // Pesquisa aprofundada (04B): retoma o job persistido mais recente desta
+  // conversa (ou sem conversa, no chat novo); o painel revalida via GET.
+  const handleOpenDeepResearch = () => {
+    const uid = user?.id
+    let resumeId: string | null = null
+    if (uid) {
+      const refs = loadPersistedJobs(uid)
+      const match = activeConversationId
+        ? refs.find((r) => r.conversation_id === activeConversationId)
+        : refs.find((r) => !r.conversation_id)
+      resumeId = match?.id ?? null
+    }
+    setDeepResearchResumeId(resumeId)
+    setDeepResearchOpen(true)
+  }
+
+  // Visibilidade do item com a flag desligada: só quando há refs locais
+  // (semeadas pelo histórico do servidor ou por criações anteriores).
+  const hasExistingDeepResearch = user?.id ? loadPersistedJobs(user.id).length > 0 : false
+
   const handleOpenProjectUpload = () => {
     if (!activeProjectId) return
     projectFileInputRef.current?.click()
@@ -699,6 +724,8 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
                 hasText={!!text.trim()}
                 enhancerReady={enhancerReady}
                 disabled={isStreaming}
+                onOpenDeepResearch={handleOpenDeepResearch}
+                hasExistingDeepResearch={hasExistingDeepResearch}
               />
             </div>
 
@@ -767,6 +794,8 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
                   hasText={!!text.trim()}
                   enhancerReady={enhancerReady}
                   disabled={isStreaming}
+                  onOpenDeepResearch={handleOpenDeepResearch}
+                  hasExistingDeepResearch={hasExistingDeepResearch}
                 />
               </div>
 
@@ -785,6 +814,15 @@ export function MessageInput({ onSend, onStop, isEmpty = false }: Props) {
           {enhanceError}
         </p>
       )}
+
+      {/* Pesquisa aprofundada (04B): painel de plano/progresso */}
+      <DeepResearchPanel
+        open={deepResearchOpen}
+        onClose={() => setDeepResearchOpen(false)}
+        conversationId={activeConversationId}
+        projectId={activeProjectId}
+        resumeJobId={deepResearchResumeId}
+      />
 
       {/* Camada 3: Rodapé Externo Unificado */}
       {!isEmpty && (

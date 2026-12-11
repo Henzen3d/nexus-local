@@ -326,6 +326,13 @@ export function ChatWindow() {
     }
   }, [chatProjectId, projectNameById, setProjectName])
 
+  // Pesquisa aprofundada (04B): ao abrir a conversa, reinsere os relatórios
+  // duráveis vinculados (uma vez por job, revalidando dono/escopo no servidor).
+  useEffect(() => {
+    if (!activeConversationId) return
+    void useStore.getState().ensureDeepResearchCards(activeConversationId)
+  }, [activeConversationId])
+
   useEffect(() => {
     if (!headerMenuOpen) return
     const handler = (e: MouseEvent) => {
@@ -505,8 +512,9 @@ export function ChatWindow() {
       spokenIds.current = new Set(messages.map((m) => m.id))
       return
     }
-    // Mensagens proativas não entram no auto-TTS/loop de voz (não respondem a uma fala do usuário)
-    const fresh = messages.filter((m) => m.role === 'assistant' && m.kind !== 'proactive' && !spokenIds.current.has(m.id))
+    // Mensagens proativas e relatórios de pesquisa aprofundada não entram no
+    // auto-TTS/loop de voz (não respondem a uma fala do usuário).
+    const fresh = messages.filter((m) => m.role === 'assistant' && m.kind !== 'proactive' && m.kind !== 'deep_research' && !spokenIds.current.has(m.id))
     messages.forEach((m) => spokenIds.current.add(m.id))
     const loop = getTalk().mode === 'loop'
     const shouldSpeak = getTtsPrefs().auto || loop

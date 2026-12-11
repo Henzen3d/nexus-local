@@ -1,7 +1,7 @@
 import type { UiError } from '../lib/nexusUi'
 import { create } from 'zustand'
 import type { ChatRequest, WebSearchMode } from '../types'
-import type { Artifact, Conversation, ConversationDetail, Message, Model, CacheStats, CacheSettings, FusionStatusEntry, Attachment, LibraryItem, WebSearchSource, AutoRouteDecisionInfo, UiEnvelope, ProgressBlock, IntelligentUiConfig, ProcessStep, ProactiveInsight, ProactiveAckAction, ProactiveChannelHint, ProactiveExpandMode, ProactiveSettings, ToastItem, CompanionMessage, MemoryUsedItem, ProjectSourceItem } from '../types'
+import type { Artifact, Conversation, ConversationDetail, Message, Model, CacheStats, CacheSettings, FusionStatusEntry, Attachment, LibraryItem, WebSearchSource, AutoRouteDecisionInfo, UiEnvelope, ProgressBlock, IntelligentUiConfig, ProcessStep, ProactiveInsight, ProactiveAckAction, ProactiveChannelHint, ProactiveExpandMode, ProactiveSettings, ToastItem, CompanionMessage, MemoryUsedItem, ProjectSourceItem, DeepResearchSettings, DeepResearchJob } from '../types'
 import { resolveWebSearchMode } from '../lib/webSearchMode'
 import { resolveUsePersonalMemory } from '../lib/personalMemory'
 import { api } from '../api/client'
@@ -22,6 +22,14 @@ import {
 import { MAX_BLOCKS, mergeUiEnvelopes } from '../lib/nexusUi'
 import { bubbleContent, mergePending, newIds, pruneExpired, toastPreview } from '../lib/proactivePending'
 import { StreamDraftBuffer } from '../lib/streamDraftBuffer'
+import {
+  isDeepResearchContextCurrent,
+  isTerminalDeepResearchStatus,
+  jobBelongsToConversation,
+  messageFromJob,
+  savePersistedJob,
+  type DeepResearchContext,
+} from '../lib/deepResearch'
 import {
   sanitizeErrorText,
   sanitizeMessage,
@@ -442,6 +450,19 @@ interface AppState {
   schedulePendingTurnPoll: (requestId: string) => void
   reconcilePendingTurn: () => Promise<void>
 
+  // ── Pesquisa aprofundada (04B) ───────────────────────────────────────────
+  /** Config efetiva do servidor; `null` = ainda não carregado (menu oculto). */
+  deepResearchSettings: DeepResearchSettings | null
+  loadDeepResearchSettings: () => Promise<void>
+  setDeepResearchSettings: (cfg: DeepResearchSettings | null) => void
+  /** Insere o cartão do relatório (terminal) sem duplicar por job id. */
+  insertDeepResearchMessage: (message: Message) => void
+  /**
+   * Reabre relatórios duráveis da conversa: busca os jobs persistidos locais
+   * vinculados a ela e insere os terminais ainda ausentes (uma vez por job).
+   */
+  ensureDeepResearchCards: (conversationId: string | null) => Promise<void>
+
   // ── Assistente proativo (F2) ─────────────────────────────────────────────
   /** Status transitório ("pesquisando…") da conversa em pesquisa. */
   proactiveStatus: { conversation_id: string; stage: string } | null
@@ -748,6 +769,7 @@ export const useStore = create<AppState>((set, get) => {
   proactiveSettings: null,
   composerPrefill: null,
   intelligentUiConfig: null,
+  deepResearchSettings: null,
   streamingUiBlocks: null,
   models: [],
   modelsStatus: 'idle',
@@ -1022,6 +1044,108 @@ export const useStore = create<AppState>((set, get) => {
     savePendingTurn(get().user?.id, null)
     set({ pendingTurn: null })
   },
+  // ── Pesquisa aprofundada (04B) ───────────────────────────────────────────
+  setDeepResearchSettings: (cfg) => set({ deepResearchSettings: cfg }),
+  loadDeepResearchSettings: async () => {
+    try {
+      const cfg = await api.getDeepResearchSettings()
+      set({ deepResearchSettings: cfg })
+    } catch {
+      /* network errors leave state unchanged; menu stays hidden */
+    }
+  },
+  insertDeepResearchMessage: (message) => {
+    const state = get()
+    const exists = state.messages.some(
+      (m) => m.deep_research_job_id === message.deep_research_job_id || m.id === message.id,
+    )
+    if (exists) return
+    set((s) => ({ messages: [...s.messages, message] }))
+  },
+  ensureDeepResearchCards: async (conversationId) => {
+    const uid = get().user?.id
+    if (!uid || !conversationId) return
+    // Contexto capturado antes da consulta: se conta/conversa/projeto mudar
+    // enquanto aguarda, a resposta atrasada é descartada (nunca entra no
+    // histórico errado).
+    const convProjectOf = (convId: string | null | undefined): string | null | undefined => {
+      if (!convId) return undefined
+      const s = get()
+      const conv =
+        s.activeConversation?.id === convId
+          ? s.activeConversation
+          : s.conversations.find((c) => c.id === convId)
+      return conv ? (conv.project_id ?? null) : undefined
+    }
+    const expected: DeepResearchContext = {
+      userId: uid,
+      conversationId,
+      projectId: convProjectOf(conversationId),
+    }
+    let jobs: DeepResearchJob[]
+    try {
+      // Fonte durável é o servidor: reabre mesmo com localStorage vazio.
+      jobs = await api.listDeepResearchConversationPlans(conversationId)
+    } catch {
+      /* 404 (outra conta/conversa) ou rede: nada a inserir, sem ruído */
+      return
+    }
+    const st = get()
+    if (
+      !isDeepResearchContextCurrent(expected, {
+        userId: st.user?.id ?? null,
+        conversationId: st.activeConversationId,
+        projectId: convProjectOf(st.activeConversationId),
+      })
+    ) {
+      return
+    }
+    // Projeto atual da conversa (estado já pós-resposta): se a conversa foi
+    // movida/desvinculada durante a consulta, o cartão não é reinserido.
+    const conversationProjectId = convProjectOf(conversationId)
+    // Servidor devolve mais recentes primeiro; a conversa lê em ordem cronológica.
+    const ordered = [...jobs].reverse()
+    for (const job of ordered) {
+      // Semeia a referência local (retomada/menu neste navegador);
+      // a listagem do servidor continua sendo a fonte do histórico.
+      savePersistedJob(uid, {
+        id: job.id,
+        conversation_id: job.conversation_id,
+        project_id: job.project_id,
+      })
+    }
+    const desired = ordered.filter(
+      (job) =>
+        isTerminalDeepResearchStatus(job.status) &&
+        jobBelongsToConversation(job, conversationId, conversationProjectId),
+    )
+    const desiredIds = new Set(desired.map((job) => job.id))
+    // Reconciliação: a listagem autorizada é a fonte da verdade para os cartões
+    // de pesquisa. Resposta bem-sucedida (inclusive vazia []) remove cartões
+    // obsoletos/duplicados; mensagens normais são preservadas. Falha de rede/404
+    // cai no catch acima e não toca na tela.
+    const drJobIdOf = (m: Message): string | null =>
+      m.deep_research_job_id ??
+      (m.id.startsWith('deep-research-') ? m.id.slice('deep-research-'.length) : null)
+    const currentMessages = get().messages
+    const keptIds = new Set<string>()
+    const reconciled = currentMessages.filter((m) => {
+      if (m.kind !== 'deep_research' && !m.deep_research_job_id) return true
+      const jobId = drJobIdOf(m)
+      if (!jobId || !desiredIds.has(jobId) || keptIds.has(jobId)) return false
+      keptIds.add(jobId)
+      return true
+    })
+    if (reconciled.length !== currentMessages.length) {
+      set({ messages: reconciled })
+    }
+    for (const job of desired) {
+      if (!keptIds.has(job.id)) {
+        get().insertDeepResearchMessage(messageFromJob(job))
+      }
+    }
+  },
+
   schedulePendingTurnPoll: (requestId: string) => {
     if (typeof window === 'undefined' || !requestId) return
     if (_pendingTurnPollReqId !== requestId) {
@@ -2192,6 +2316,8 @@ export const useStore = create<AppState>((set, get) => {
   setConversationProjectId: async (id, projectId) => {
     const pid = projectId?.trim() || null
     await api.updateConversation(id, { project_id: pid })
+    const isActiveConversation =
+      get().activeConversationId === id || get().activeConversation?.id === id
     set((s) => ({
       conversations: s.conversations.map((c) =>
         c.id === id ? { ...c, project_id: pid } : c
@@ -2205,7 +2331,21 @@ export const useStore = create<AppState>((set, get) => {
         s.activeConversationId === id || s.activeConversation?.id === id
           ? pid
           : s.activeProjectId,
+      // Conversa aberta: cartões de pesquisa gravados em outro projeto saem da
+      // tela já (mensagens normais/streaming preservados). O relatório continua
+      // acessível avulso pelo painel (ref local + GET por ID do dono).
+      ...(isActiveConversation
+        ? {
+            messages: s.messages.filter(
+              (m) => !(m.kind === 'deep_research' && (m.deep_research?.project_id ?? null) !== pid),
+            ),
+          }
+        : {}),
     }))
+    // Atualiza a lista pelo servidor (reconciliação completa dos cartões).
+    if (isActiveConversation) {
+      void get().ensureDeepResearchCards(id)
+    }
   },
 
   setProjectName: (id, name) =>
