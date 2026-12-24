@@ -7,6 +7,8 @@ The system runs daily in a household Docker Compose deployment behind a Cloudfla
 ![CI](https://github.com/Henzen3d/nexus-local/actions/workflows/ci.yml/badge.svg)
 ![Security Guard](https://github.com/Henzen3d/nexus-local/actions/workflows/protecao-arquivos.yml/badge.svg)
 
+![NexusLocal chat interface](docs/assets/nexuslocal-chat.png)
+
 ## Core Capabilities
 
 | Area | What is implemented |
