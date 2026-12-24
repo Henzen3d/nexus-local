@@ -1,0 +1,112 @@
+# ═══════════════════════════════════════════════════════════════════════════
+#  NexusLocal — configuração CANDIDATA dos dados persistentes (etapa 00.5A)
+#
+#  Este arquivo NÃO é lido pelo `docker compose` padrão. O docker-compose.yml
+#  de produção continua sendo o único usado hoje. O candidato só entra em
+#  cena com seleção explícita:
+#
+#      bash scripts/deploy.sh    # confere o layout em uso
+#      Não usar este candidato para ensaio. Usar a fixture em scripts/tests/docker/rehearsal.
+#
+#  Pré-requisitos (nada é criado automaticamente):
+#
+#    ${NEXUS_DATA_ROOT:-/home/osmar/nexusdata}/database   ← diretório do SQLite
+#    ${NEXUS_DATA_ROOT:-/home/osmar/nexusdata}/logs       ← logs do backend
+#    ${NEXUS_SECRETS_DIR:-/home/osmar/nexusdata/secrets}/backend.env
+#    ${NEXUS_SECRETS_DIR:-/home/osmar/nexusdata/secrets}/frontend.env
+#
+#  O diretório `storage` (anexos, arquivos de projetos, imagens e medições)
+#  fica fora do checkout em produção e é apontado por NEXUS_STORAGE_DIR.
+#  O diretório `backups` não é montado no container: cópia e restauração são
+#  feitas no host, com o backend parado (ver o plano 00.5).
+#
+#  Todos os bind mounts usam `create_host_path: false`: um caminho ausente
+#  interrompe o `up` em vez de criar um diretório vazio e um banco novo.
+#  Nenhum arquivo individual (-wal/-shm/db) é montado: os três vivem no mesmo
+#  diretório, evitando o incidente de 2026-11-20 (WAL na overlay do container).
+# ═══════════════════════════════════════════════════════════════════════════
+services:
+  backend:
+    build: ./backend
+    container_name: nexus_backend
+    init: true
+    restart: always
+    # Configuração privada fica fora do checkout e fora do Git. O Compose
+    # falha se o arquivo não existir — melhor que subir sem JWT_SECRET.
+    env_file:
+      - ${NEXUS_SECRETS_DIR:-/home/osmar/nexusdata/secrets}/backend.env
+    environment:
+      - FASTEMBED_CACHE_PATH=/root/.cache/fastembed
+      # Único apontamento do SQLite. Vale para init_db, get_db e módulos que
+      # importam DB_PATH de backend.database.
+      - DB_PATH=/app/nexusdata/nexuslocal.db
+      # Recusa boot com banco ausente/vazio em vez de recriar um arquivo novo.
+      - DB_REQUIRE_EXISTING=1
+    volumes:
+      # Um único bind para o diretório do SQLite (.db + -wal + -shm).
+      - type: bind
+        source: ${NEXUS_DATA_ROOT:-/home/osmar/nexusdata}/database
+        target: /app/nexusdata
+        bind:
+          create_host_path: false
+      # Anexos, arquivos de projetos, imagens geradas e medições.
+      - type: bind
+        source: ${NEXUS_STORAGE_DIR:-/home/osmar/nexusdata/storage}
+        target: /app/backend/storage
+        bind:
+          create_host_path: false
+      # Log persistente (backend/main.py grava em /app/logs/app.log).
+      - type: bind
+        source: ${NEXUS_LOG_DIR:-/home/osmar/nexusdata/logs}
+        target: /app/logs
+        bind:
+          create_host_path: false
+      - fastembed_cache:/root/.cache/fastembed
+    networks:
+      - nexus_net
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Interpolação preservada: dependem do arquivo .env do projeto ou do
+        # ambiente do host, como no compose atual.
+        - VITE_API_URL=${VITE_API_URL}
+        - VITE_WS_URL=${VITE_WS_URL}
+    container_name: nexus_frontend
+    init: true
+    restart: always
+    depends_on:
+      - backend
+    networks:
+      - nexus_net
+
+  cloudflared:
+    profiles: ["tunnel-maintenance"]
+    image: cloudflare/cloudflared:latest
+    container_name: nexus_tunnel
+    restart: always
+    command: tunnel run
+    # Token próprio, fora do .env da aplicação: migrar os dados não deve
+    # obrigar a redistribuir as chaves dos provedores.
+    env_file:
+      - path: ${NEXUS_SECRETS_DIR:-/home/osmar/nexusdata/secrets}/cloudflared.env
+        required: false
+    networks:
+      - nexus_net
+
+  computer:
+    image: zenika/alpine-chrome:with-playwright
+    container_name: nexus_computer
+    restart: always
+    entrypoint: ["/usr/bin/chromium"]
+    command: ["--no-sandbox", "--headless=new", "--disable-gpu", "--remote-debugging-address=0.0.0.0", "--remote-debugging-port=9222"]
+    networks:
+      - nexus_net
+
+networks:
+  nexus_net:
+    driver: bridge
+
+volumes:
+  fastembed_cache:

@@ -1,0 +1,51 @@
+name: Proteção de arquivos
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  guard:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Conferir commits sem materializar o checkout histórico
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_READ: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/guard"
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          # Filtro de blobs. Apenas os caminhos do verificador e as mudanças passam pelo runner.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader"
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_READ" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          unset GH_READ
+          if [[ "$BASE" =~ ^0+$ ]]; then
+            git fetch -q --no-tags --filter=blob:none origin "$TIP" "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/default"
+            BASE=$(git merge-base "$TIP" refs/remotes/origin/default)
+          else
+            git fetch -q --no-tags --filter=blob:none origin "$TIP" "$BASE"
+          fi
+          git read-tree "$TIP"
+          git checkout-index -- .gitignore backend/.dockerignore backend/Dockerfile frontend/.dockerignore \
+            scripts/check_sensitive_files.py scripts/tests/test_check_sensitive_files.py scripts/tests/test_build_context.py
+          guard=scripts/check_sensitive_files.py
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]] && git cat-file -e "$BASE:$guard" 2>/dev/null; then
+            guard="$RUNNER_TEMP/guard-base.py"
+            git show "$BASE:scripts/check_sensitive_files.py" > "$guard"
+          fi
+          "$RUNNER_TEMP/guard/bin/python" "$guard" --range "$BASE" "$TIP"
+      - name: Exercitar o índice e os filtros de build com dados fictícios
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/guard/bin/python" scripts/tests/test_check_sensitive_files.py -v
+          CHECK_DOCKER=1 "$RUNNER_TEMP/guard/bin/python" scripts/tests/test_build_context.py -v

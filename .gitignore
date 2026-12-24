@@ -1,0 +1,153 @@
+# ── Banco de dados local (NexusLocal SQLite) ─────────────────────────────────
+backend/nexuslocal.db
+backend/nexuslocal.db-wal
+backend/nexuslocal.db-shm
+nexuslocal.db
+nexuslocal.db-wal
+nexuslocal.db-shm
+*.db
+*.db-wal
+*.db-shm
+*.db.*
+*.db-*
+*.sqlite*
+*.sql
+*.sql.*
+*.dump
+*.bak
+*.bak.*
+*.backup
+
+# ── Backups e arquivos compactados ────────────────────────────────────────────
+*.rar
+*.zip
+*.tar.gz
+*.tar
+*.gz
+*.tgz
+*.7z
+*.xz
+*.bz2
+*.zst
+
+# ── Ambientes virtuais e pacotes Python ───────────────────────────────────────
+.venv/
+venv/
+ENV/
+__pycache__/
+*.pyc
+*.pyo
+
+# ── Arquivos de configuração local / Chaves de API ───────────────────────────
+.env
+.env.local
+free.env
+frontend/.env
+frontend/.env.local
+free-api.md
+.env*
+*.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+id_rsa*
+id_ed25519*
+client_secret*.json
+credentials*.json
+service_account*.json
+service-account*.json
+token*.json
+*oauth*.json
+secrets/
+.npmrc
+.netrc
+
+# ── Dependências frontend ────────────────────────────────────────────────────
+frontend/node_modules/
+node_modules/
+frontend/dist/
+frontend/public/scene/
+public/scene/
+
+# ── Ferramentas de agente / IA (uso interno de desenvolvimento) ───────────────
+.agent/
+.agents/
+.qwen/
+.planning/
+.gemini/
+.impeccable/
+.playwright-mcp/
+.claude/
+.codex/
+.opencode/
+.hermes/
+.cursor/
+
+# ── Logs e temporários ───────────────────────────────────────────────────────
+*.log
+*.log.*
+*.tmp
+.pytest_cache/
+backend/.pytest_cache/
+test-results/
+
+# ── Documentos de planejamento, rascunhos e referências de design ─────────────
+# (uso interno — não necessários para rodar o projeto)
+Referencias Design/
+FABLE5.md
+MYTHOS.md
+BADGE-plan.md
+MELHORIAS_FUSION.md
+PLANO_SIDEBAR_CONVERSAS_ARTEFATOS.md
+AUDIT-REPORT.md
+Audit-changes-history.mb
+gap_analysis.md
+mudancas.md
+micropolimento.md
+melhorias-UX-UI.md
+context-plan.md
+Plan-*.md
+plan-*.md
+plan_*.md
+plan*.md
+PLAN_*.md
+
+# ── Scripts e arquivos de teste / depuração ───────────────────────────────────
+check_db.py
+_fable5_migration_test.py
+test-*.png
+test-*.jpg
+melhorias/amostras-e-testes/
+*.pdf
+vistoria*.html
+Laudo*
+
+# ── Arquivos HTML de rascunho / apresentação ─────────────────────────────────
+Discurso.html
+discurso-v2.html
+antigo-config.html
+NexusLocal.html
+
+# ── Imagens de rascunho no frontend/public ───────────────────────────────────
+frontend/public/ChatGPT*
+frontend/public/Gemini_Generated*
+frontend/public/grok-image*
+frontend/public/image.jpg
+frontend/public/favicontransparente.png
+frontend/public/favorito.png
+frontend/public/favicon_ico/
+
+# ── Armazenamento de arquivos e anexos do usuário ────────────────────────────
+backend/storage/attachments/*
+!backend/storage/attachments/.gitkeep
+backend/storage/project_files/*
+!backend/storage/project_files/.gitkeep
+
+# Task tracking (agente interno)
+melhorias/TASK_ATUAL.md
+
+# ── Saída local do runner Meta-Harness (etapa 01): evidência não rastreada ────
+meta-harness-out/

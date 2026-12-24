@@ -1,0 +1,86 @@
+services:
+  backend:
+    build: ./backend
+    container_name: nexus_backend
+    # tini como PID 1: adota e reapa filhos órfãos (evita zumbis
+    # permanentes — mesmo padrão do incidente vistorias 2026-08-14).
+    init: true
+    restart: always
+    # Injeta JWT_SECRET, chaves de API e demais vars do .env no container.
+    # Sem isso o backend falha no boot (auth.py exige JWT_SECRET) e o proxy
+    # devolve 502 em /api/* e /ws/*.
+    env_file:
+      - .env
+    environment:
+      - FASTEMBED_CACHE_PATH=/root/.cache/fastembed
+    volumes:
+      # Espelha o arquivo do banco de dados do Linux para dentro do container
+      - type: bind
+        source: ./backend/nexuslocal.db
+        target: /app/backend/nexuslocal.db
+        bind:
+          create_host_path: false
+      # Os arquivos de WAL/SHM devem ser compartilhados junto: com bind-mount
+      # só do .db, o SQLite (journal_mode=WAL) cria os -wal/-shm na overlayfs
+      # do container e perde os dados a cada recreação (incidente 2026-11-20:
+      # 376 modelos de OpenRouter ficaram presos na overlay e sumiram do host).
+      # O bind longo recusa caminho ausente sem criar diretório.
+      # Prepare os arquivos depois de parar o backend, conforme AGENTS.md.
+      - type: bind
+        source: ./backend/nexuslocal.db-wal
+        target: /app/backend/nexuslocal.db-wal
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backend/nexuslocal.db-shm
+        target: /app/backend/nexuslocal.db-shm
+        bind:
+          create_host_path: false
+      - ./backend/storage:/app/backend/storage
+      - ./logs:/app/logs
+      - fastembed_cache:/root/.cache/fastembed
+    # NÃO declare JWT_SECRET em `environment` com ${JWT_SECRET}:
+    # se a var não existir no host, o Compose injeta string vazia e
+    # isso SOBRESCREVE o valor vindo do env_file — matando o backend.
+    # Todo o .env (JWT_SECRET, API keys, etc.) entra via env_file acima.
+    networks:
+      - nexus_net
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        - VITE_API_URL=${VITE_API_URL}
+        - VITE_WS_URL=${VITE_WS_URL}
+    container_name: nexus_frontend
+    # tini como PID 1: adota e reapa filhos órfãos (node como PID 1
+    # não reapar; deixa zumbis acumulando).
+    init: true
+    restart: always
+    depends_on:
+      - backend
+    networks:
+      - nexus_net
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nexus_tunnel
+    restart: always
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TOKEN}
+  computer:
+    image: zenika/alpine-chrome:with-playwright
+    container_name: nexus_computer
+    restart: always
+    entrypoint: ["/usr/bin/chromium"]
+    command: ["--no-sandbox", "--headless=new", "--disable-gpu", "--remote-debugging-address=0.0.0.0", "--remote-debugging-port=9222"]
+    networks:
+      - nexus_net
+
+networks:
+  nexus_net:
+    driver: bridge
+
+volumes:
+  fastembed_cache:

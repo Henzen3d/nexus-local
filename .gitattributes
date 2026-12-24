@@ -1,0 +1,2 @@
+scripts/deploy.sh text eol=lf
+docker-compose.yml -text whitespace=cr-at-eol

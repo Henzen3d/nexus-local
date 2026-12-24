@@ -1,0 +1,38 @@
+# Ensaio Docker isolado do storage/banco persistente (etapa 00.5B).
+#
+# Só existe para testes. Não usa nada do ambiente de produção:
+#   - sem container_name (nomes únicos do projeto Compose)
+#   - sem conexão de rede
+#   - sem volumes nomeados (só binds em diretório temporário)
+#   - sem túnel, sem portas publicadas, sem imagens do NexusLocal
+#
+# Variáveis vêm de um --env-file explícito e temporário criado pelo teste/caller:
+#   REHEARSAL_DATA_ROOT   raiz temporária com database/, storage/ e backups/
+#   DB_REQUIRE_EXISTING   0 (padrão) ou 1 para exercitar a guarda
+services:
+  app:
+    network_mode: none
+    build:
+      context: .
+      network: none
+    init: true
+    environment:
+      DB_PATH: /app/nexusdata/nexuslocal.db
+      DB_REQUIRE_EXISTING: ${DB_REQUIRE_EXISTING:-0}
+      BACKUPS_DIR: /app/backups
+    volumes:
+      - type: bind
+        source: ${REHEARSAL_DATA_ROOT:?diretorio temporario obrigatorio}/database
+        target: /app/nexusdata
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${REHEARSAL_DATA_ROOT:?diretorio temporario obrigatorio}/storage
+        target: /app/storage
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${REHEARSAL_DATA_ROOT:?diretorio temporario obrigatorio}/backups
+        target: /app/backups
+        bind:
+          create_host_path: false

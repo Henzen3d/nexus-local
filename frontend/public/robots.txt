@@ -1,0 +1,3 @@
+# App privado: nenhum crawler deve indexar nada.
+User-agent: *
+Disallow: /
