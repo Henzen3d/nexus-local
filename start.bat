@@ -11,7 +11,15 @@ if not exist ".venv" (
 
 call .venv\Scripts\activate.bat
 
-echo 📦 Instalando dependencias Python...
+if not exist ".env" (
+    echo Missing .env file.
+    echo Copy .env.example to .env and set JWT_SECRET before starting:
+    echo   copy .env.example .env
+    echo   python -c "import secrets; print(secrets.token_urlsafe(32))"
+    exit /b 1
+)
+
+echo Installing Python dependencies...
 pip install -q -r requirements.txt
 
 echo 🚀 Iniciando backend (porta 8000)...

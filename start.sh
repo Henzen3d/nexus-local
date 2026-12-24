@@ -16,14 +16,20 @@ fi
 
 source .venv/bin/activate
 
-echo "📦 Instalando dependências Python..."
+if [ ! -f ".env" ]; then
+  echo "Missing .env file."
+  echo "Copy .env.example to .env and set JWT_SECRET before starting:"
+  echo "  cp .env.example .env"
+  echo "  python3 -c \"import secrets; print(secrets.token_urlsafe(32))\""
+  exit 1
+fi
+
+echo "Installing Python dependencies..."
 pip install -q -r requirements.txt
 
-echo "🚀 Iniciando backend (porta 8000)..."
-cd backend
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload &
+echo "Starting backend (port 8000)..."
+uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload &
 BACKEND_PID=$!
-cd ..
 
 # ── Frontend ───────────────────────────────────────────
 if [ ! -d "frontend/node_modules" ]; then
