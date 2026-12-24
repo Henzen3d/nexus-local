@@ -1,97 +1,116 @@
-# ⬡ NexusLocal
+# NexusLocal
 
-> **Tired of hit-the-wall rate limits and "Wait 3 Hours" screens on Claude and ChatGPT?**  
-> NexusLocal is a local-first chat interface that aggregates and orchestrates multiple free-tier LLM APIs (Gemini, Groq, OpenRouter, Cloudflare, and more) so you can keep coding and chatting without interruptions.
+NexusLocal is a self-hosted, multi-provider AI chat platform built with FastAPI, React, TypeScript, and SQLite. It puts free-tier and commercial LLM APIs behind one local-first web app with WebSocket streaming, automatic failover, project RAG, memory consolidation, web research, and browser automation.
 
----
+The system runs daily in a household Docker Compose deployment behind a Cloudflare Tunnel.
 
-## 🧬 Why NexusLocal?
+![CI](https://github.com/Henzen3d/nexus-local/actions/workflows/ci.yml/badge.svg)
+![Security Guard](https://github.com/Henzen3d/nexus-local/actions/workflows/protecao-arquivos.yml/badge.svg)
 
-Commercial chat services lock you out once you reach their rigid limits. NexusLocal bypasses this restriction by using your own free API keys across various state-of-the-art providers. When one provider hits a rate limit, simply switch to another, or let NexusLocal orchestrate them in parallel.
+## Core Capabilities
 
-### ✦ Key Features
+| Area | What is implemented |
+| :--- | :--- |
+| Orchestration | WebSocket streaming (`/ws/chat`), 3-step failover across model families, HTTP 429 cooldowns, per-provider quotas, usage rankings, and parallel multi-model Fusion with a referee model. |
+| Knowledge & Memory | Project workspaces with SHA-256 file deduplication, local FastEmbed retrieval, live context-capacity budgets, episodic user memory, and scheduled dream memory consolidation with snapshots and rollback. |
+| Research & Tools | Persistent web search, multi-step deep research jobs, prompt enhancer, interactive HTML/SVG/code artifacts in a split panel, and Playwright browser automation in a separate container. |
+| Multimodal & UI | Attachments with signed expiring URLs, vision relay fallback for non-vision models, image generation, edge-tts voice output, PWA support, and 8 i18n locales (`de-DE`, `en-US`, `es-419`, `es-ES`, `fr-FR`, `ja`, `ko`, `pt-BR`). |
+| Security & Operations | Required `JWT_SECRET`, bcrypt with constant-time login rate limiting, role revalidation cache, CORS and WebSocket `Origin` checks, SSRF URL filtering on web reads, and a CI sensitive-file guard. |
 
-*   **🧬 Response Fusion (🧬 Fusão)**: Query multiple LLMs in parallel (e.g. Gemini + Llama 3.3 + Groq) and let a referee model consolidate the responses into a single, high-quality answer in real-time.
-*   **✦ Prompt Enhancer (Varinha Mágica)**: Optimizes your simple queries using a secondary prompt-engineering LLM before sending it to the main model.
-*   **💻 Split-Screen Artifacts**: Renders code, HTML, SVG, and documents in an interactive split-screen panel (similar to Claude Artifacts).
-*   **🧠 Local Memory**: Persists your conversations, context, and project settings locally via an SQLite database.
-*   **⚡ Ultra-Fast Execution**: Built with WebSockets for instant streaming response delivery.
+## Architecture
 
----
+```mermaid
+flowchart LR
+    Browser["Browser / PWA (React 18 + Vite)"] -->|HTTP / WS| Nginx["Nginx Proxy (nexus_frontend)"]
+    Nginx --> API["FastAPI Backend (nexus_backend)"]
+    API --> DB[("SQLite WAL + FastEmbed")]
+    API --> Providers["LLM Adapters (OpenAI-compat, Gemini, Cloudflare)"]
+    API --> BrowserUse["Playwright Chromium Container (nexus_computer)"]
+```
 
-## 🛠️ Tech Stack
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for module boundaries, request flow, database persistence, and known technical debt.
 
-*   **Frontend**: React 18 + TypeScript + Vite + Zustand (State Management)
-*   **Backend**: Python + FastAPI + WebSockets + aiosqlite
-*   **Database**: SQLite (Local persistence for chats and configs)
+## Quick Start
 
----
+Public self-registration is disabled (`POST /api/auth/register` returns `403`). You need to set `JWT_SECRET` in `.env` and create the first admin account after booting.
 
-## ⚡ Supported Providers & Free Tiers
+### Option 1: Docker Compose
 
-| Provider | Free Tier Highlights | Key Source |
-| :--- | :--- | :--- |
-| **Google Gemini** | 1500 req/day (Generous limits) | [Google AI Studio](https://aistudio.google.com/apikey) |
-| **Groq** | ~14k req/day (Ultra-fast inference) | [Groq Console](https://console.groq.com) |
-| **OpenRouter** | 50+ free models | [OpenRouter Keys](https://openrouter.ai/keys) |
-| **Cloudflare** | Workers AI serverless free models | [Cloudflare AI](https://dash.cloudflare.com) |
-| **Cerebras** | Insanely fast Llama inference | [Cerebras Cloud](https://cloud.cerebras.ai) |
-| **NVIDIA NIM** | $25 initial developer credits | [NVIDIA Build](https://build.nvidia.com) |
-| **SiliconFlow** | Multi-LLM provider registry | [SiliconFlow](https://siliconflow.cn) |
-| **FreeTheAI** | 50+ models, check-in based | [FreeTheAI](https://freetheai.xyz) |
-
----
-
-## 🚀 Quick Start
-
-### 1. Clone the repository
 ```bash
 git clone https://github.com/Henzen3d/nexus-local.git
 cd nexus-local
+cp .env.example .env
 ```
 
-### 2. Startup local servers
+Generate a secret and put it into `JWT_SECRET=` in `.env`:
 
-#### Linux / macOS
 ```bash
-chmod +x start.sh
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Start the stack and create the initial admin user:
+
+```bash
+docker compose up -d --build
+docker exec -it nexus_backend python backend/reset_admin_pwd.py admin "change-this-password"
+```
+
+### Option 2: Local Development
+
+```bash
+git clone https://github.com/Henzen3d/nexus-local.git
+cd nexus-local
+cp .env.example .env
+# Set JWT_SECRET in .env before running the startup script
 ./start.sh
 ```
 
-#### Windows
-Simply run:
-```cmd
-start.bat
+On Windows, run `start.bat` from the repository root. After the first start, create an admin account:
+
+```bash
+.venv/bin/python backend/reset_admin_pwd.py admin "change-this-password"
 ```
 
-### 3. Add your API Keys
-Access **`http://localhost:5173`** in your browser, go to **Settings (Configurações)**, and input your API keys to begin chatting limit-free.
+Open `http://localhost:5173`, sign in, and add provider API keys in Settings.
 
----
+## Testing & Quality Gates
 
-## 📂 Project Structure
+The repository contains 159 test files across backend, frontend, scripts, and end-to-end specs: 117 backend pytest modules (961 `test_*` functions), 35 frontend test files, 4 script and security test suites, and 3 Playwright E2E specs under `tests/e2e/`.
 
+Backend tests always run against an isolated temporary SQLite file set up in `backend/tests/conftest.py`.
+
+```bash
+# Backend unit and integration tests
+python -m pytest backend/tests -q
+
+# Security guard and migration script tests
+python -m unittest scripts/tests/test_check_sensitive_files.py scripts/tests/test_persistent_data_migration.py -v
+
+# Frontend unit tests, TypeScript check, production build, and i18n check
+cd frontend
+npm ci
+npm test
+npx tsc --noEmit
+npm run build
+npm run check:i18n:all
 ```
-nexus-local/
-├── backend/
-│   ├── main.py              ← FastAPI main application entry point
-│   ├── database.py          ← SQLite database initialization and schemas
-│   ├── models.py            ← Pydantic data schemas
-│   ├── providers/
-│   │   ├── base.py          ← OpenAI-compatible base adapter
-│   │   └── registry.py      ← API routing logic per provider
-│   └── routers/             ← HTTP / WebSocket routes (chat, admin, artifacts)
-└── frontend/
-    └── src/
-        ├── components/      ← Sidebar, ChatWindow, AdminPanel, ArtifactPanel
-        ├── store/           ← Zustand global stores (useStore)
-        └── index.css        ← Semantic Design System and theme definitions
-```
 
----
+## Repository History & Security Hygiene
 
-## 🗺️ Roadmap
+NexusLocal was developed privately over more than 300 commits before this public release. A pre-publication audit found tracked local snapshots and personal configuration artifacts inside older private commits.
 
-*   [ ] **System Prompts**: Customizable system instructions and personas per chat.
-*   [ ] **Export Mode**: Export conversations as Markdown or JSON.
-*   [ ] **Inline Editing**: Real-time editing and previewing inside the Artifact panel.
+To avoid publishing a rewritten history with leftover risk, I rotated affected credentials, moved runtime data and secrets out of the repository tree, added a CI guard for sensitive paths and Docker build contexts (`.github/workflows/protecao-arquivos.yml` and `scripts/check_sensitive_files.py`), and published a clean baseline snapshot on December 24, 2026.
+
+All ongoing changes continue publicly from that baseline. See [HISTORY.md](HISTORY.md) for the milestone summary prior to public release and [SECURITY.md](SECURITY.md) for security controls.
+
+## Active Roadmap & Known Technical Debt
+
+- **Modularize large files:** Split `backend/database.py` (268 KB), `backend/routers/chat.py` (133 KB), `backend/fusion/orchestrator.py` (128 KB), `frontend/src/components/AdminPanel.tsx` (146 KB), `frontend/src/store/useStore.ts` (112 KB), and `frontend/src/index.css` (461 KB) into focused modules.
+- **Playwright in CI:** Run the `tests/e2e/` specs in GitHub Actions against an ephemeral backend with a mock LLM provider.
+- **Dependency split:** Move `pytest` and `pytest-asyncio` out of `backend/requirements.txt` into a separate dev requirements file.
+- **Artifact sandbox hardening:** Tighten preview iframe isolation and expand automated security regression checks.
+- **External connectors:** Finish offline-validated integrations for read-only workspace tools.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
