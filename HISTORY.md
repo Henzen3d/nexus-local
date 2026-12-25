@@ -10,7 +10,7 @@ NexusLocal started as a private self-hosted chat interface for personal free-tie
 - **Research and automation:** Added persistent web search with SSRF filtering, deep research workflows with coverage analysis, and a separate Playwright Chromium container for browser actions.
 - **Projects and local RAG:** Added per-project workspaces with SHA-256 deduplication, FastEmbed local embeddings, context-capacity budgets, and strict cross-project isolation.
 - **Memory and proactive research:** Added episodic fact separation, scheduled dream memory consolidation with snapshots and rollback, and an opt-in proactive assistant with turn-end delivery guards.
-- **Security and deployment hardening:** Enforced required `JWT_SECRET`, constant-time login rate limiting, role revalidation cache, signed attachment URLs, CORS and WebSocket `Origin` alignment, and Docker Compose persistence checks.
+- **Security and deployment hardening:** Enforced required `JWT_SECRET`, bcrypt with dummy verification plus sliding-window login rate limits, role revalidation cache, signed attachment URLs, CORS and WebSocket `Origin` alignment, and Docker Compose persistence checks.
 - **Internationalization and testing:** Expanded UI translations to 8 locales and built a test suite of 159 test files across backend pytest, frontend node tests, script security checks, and Playwright E2E specs.
 
 ## Clean Public Baseline (December 24, 2026)
@@ -24,4 +24,4 @@ Actions taken before opening the repository:
 3. Added automated sensitive-file and Docker build-context checks in `.github/workflows/protecao-arquivos.yml` and `scripts/check_sensitive_files.py`.
 4. Published a single clean baseline snapshot on December 24, 2026.
 
-Subsequent commits remove leftover personal fixtures, hardcoded bootstrap admin usernames, unused draft assets, and internal scratch notes, while adding automated CI test and build checks.
+Subsequent commits remove personal fixtures, hardcoded bootstrap admin usernames, unused draft assets, and outdated documentation, while adding automated CI checks.

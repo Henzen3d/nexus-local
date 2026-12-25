@@ -6,7 +6,7 @@
 
 A revisão 00.5B corrige quatro pontos da preparação: ensaio Docker **isolado** (sem nomes, redes, volumes, túnel ou portas de produção), ensaio Docker **real** além do `compose config`, sincronização de storage com **staging vazio + manifesto** (arquivo excluído não reaparece) e **isolamento de ambiente** nos subprocessos de teste.
 
-[Ponto de retomada](STATUS.md) · [Índice geral](../STATUS.md) · [Decisões](../DECISOES.md) · [Pendências](../PENDENCIAS.md)
+[Arquitetura](../ARCHITECTURE.md) · [Segurança](../../SECURITY.md)
 
 ## 1. Problema
 

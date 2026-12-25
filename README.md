@@ -19,11 +19,11 @@ The system runs daily in a household Docker Compose deployment behind a Cloudfla
 
 | Area | What is implemented |
 | :--- | :--- |
-| Orchestration | WebSocket streaming (`/ws/chat`), bounded failover retries across model families (default: up to 7 attempts within a 45s budget), HTTP 429 cooldowns, per-provider quotas, usage rankings, and parallel multi-model Fusion with a referee model. |
+| Orchestration | WebSocket streaming (`/ws/chat`), two-tier failover (same-family siblings, then highest-ranked eligible model outside the family, with a same-canonical cross-provider last resort; default cap of 7 attempts within a 45s budget), HTTP 429 cooldowns, per-provider quotas, usage rankings, and parallel multi-model Fusion with a referee model. |
 | Knowledge & Memory | Project workspaces with SHA-256 file deduplication, local FastEmbed retrieval, live context-capacity budgets, episodic user memory, and scheduled dream memory consolidation with snapshots and rollback. |
 | Research & Tools | Persistent web search, multi-step deep research jobs, prompt enhancer, interactive HTML/SVG/code artifacts in a split panel, and Playwright browser automation in a separate container. |
 | Multimodal & UI | Attachments with signed expiring URLs, vision relay fallback for non-vision models, image generation, edge-tts voice output, PWA support, and 8 i18n locales (`de-DE`, `en-US`, `es-419`, `es-ES`, `fr-FR`, `ja`, `ko`, `pt-BR`). |
-| Security & Operations | Required `JWT_SECRET`, bcrypt with constant-time login rate limiting, role revalidation cache, CORS and WebSocket `Origin` checks, SSRF URL filtering on web reads, and a CI sensitive-file guard. |
+| Security & Operations | Required `JWT_SECRET`, bcrypt with dummy verification for unknown usernames plus sliding-window login rate limits, role revalidation cache, CORS and WebSocket `Origin` checks, SSRF URL filtering on web reads, and a CI sensitive-file guard. |
 
 ## Architecture
 
@@ -85,7 +85,13 @@ Open `http://localhost:5173`, sign in, and add provider API keys in Settings.
 
 The repository contains 159 test files across backend, frontend, scripts, and end-to-end specs: 117 backend pytest modules (961 `test_*` functions), 35 frontend test files, 4 script and security test suites, and 3 Playwright E2E specs under `tests/e2e/`.
 
-Backend tests always run against an isolated temporary SQLite file set up in `backend/tests/conftest.py`.
+Backend tests point `DB_PATH` at a temporary SQLite directory set up in `backend/tests/conftest.py`. Note that `conftest.py` currently includes a temporary teardown reaper for orphaned `aiosqlite` threads while explicit connection ownership cleanup is tracked as follow-up debt.
+
+GitHub Actions currently runs:
+- `CI`: `backend/tests`, `scripts/tests/test_check_sensitive_files.py`, `scripts/tests/test_persistent_data_migration.py`, and frontend tests, `tsc --noEmit`, production build, and `check:i18n:all` (warn-only usage audit).
+- `Proteção de arquivos`: `scripts/tests/test_check_sensitive_files.py` and `scripts/tests/test_build_context.py`.
+
+`scripts/tests/test_deploy.py` and the 3 mocked UI Playwright specs under `tests/e2e/` are not yet wired into CI (tracked in issue #4).
 
 ```bash
 # Backend unit and integration tests

@@ -500,7 +500,7 @@ If Copernicus / Tiempos Headline is unavailable, **Cormorant Garamond** at weigh
 
 | NexusLocal Element | Token | Size | Weight | Line-height | Letter-spacing |
 |---|---|---|---|---|---|
-| Greeting "Boa noite, Osmar" | `display-sm` / `display-md` | 28-36px | 400 (serif) | 1.15-1.2 | -0.3 to -0.5px |
+| Greeting "Good evening, Alex" | `display-sm` / `display-md` | 28-36px | 400 (serif) | 1.15-1.2 | -0.3 to -0.5px |
 | Section titles (e.g., "Recentes") | `title-sm` | 16px | 500 (sans) | 1.4 | 0 |
 | Chat input text | `body-md` | 16px | 400 | 1.55 | 0 |
 | Input placeholder | `body-md` (color `muted`) | 16px | 400 | 1.55 | 0 |
@@ -605,7 +605,7 @@ When photography is used (rare — mostly testimonials), avatars crop to perfect
 
 **`sidebar-nav-item` / `sidebar-fixed-nav-item`** — Navigation items (Conversas, Artefatos, Projetos). Text `{theme.text-secondary}` default → `{theme.text-primary}` on hover; selected uses elevated bg + optional coral weight. Icon left (18–20px). **Icon tilt on hover** (same motion as header).
 
-> **v-beta-2 addition — Sidebar Navigation (Conversas / Artefatos / Favoritos).** The alpha and beta specs treated "Conversas" and "Artefatos" as generic `sidebar-nav-item` entries with no defined destination. This version formalizes them as permanent, always-visible entries with their own full-page views, plus a pinned Favoritos section and a shared context menu — see the plan doc for the full implementation breakdown (`PLANO_SIDEBAR_CONVERSAS_ARTEFATOS.md`).
+> **v-beta-2 addition — Sidebar Navigation (Conversas / Artefatos / Favoritos).** The alpha and beta specs treated "Conversas" and "Artefatos" as generic `sidebar-nav-item` entries with no defined destination. This version formalizes them as permanent, always-visible entries with their own full-page views, plus a pinned Favoritos section and a shared context menu.
 
 **`sidebar-fixed-nav-item`** — Extension of `sidebar-nav-item` used specifically for "Conversas" and "Artefatos", pinned immediately below `sidebar-new-chat-button` and above any dynamic section. Same base styling (`{theme.text-primary}`, icon left, `{typography.nav-link}`, hover `{theme.bg-hover}`), but additionally carries a **persistent selected state** — background stays `{theme.bg-hover}` for as long as its corresponding page (the "Conversas" list or the "Artefatos" grid) is the active view, not just on hover. Unlike `sidebar-nav-item`, it never scrolls out of a "Recentes"-style list — it's structural chrome, not content.
 
@@ -666,7 +666,7 @@ When photography is used (rare — mostly testimonials), avatars crop to perfect
 
 #### User Name Variable
 
-**`user-name`** — Centralized variable for user name (currently `USER_NAME = "Osmar"`). Used in greeting and sidebar user card avatar initial. When login is implemented, this variable comes from session/auth object (`user.name`) instead of a constant. Avatar shows first initial of this name.
+**`user-name`** — Centralized variable for user name (for example `USER_NAME = "Alex"`). Used in greeting and sidebar user card avatar initial. When login is implemented, this variable comes from session/auth object (`user.name`) instead of a constant. Avatar shows first initial of this name.
 
 #### Full-Page Views (v-beta-2)
 
@@ -934,7 +934,7 @@ All formats are unified into a single `{ thinking, response, isThinking }` objec
 - Animation timings beyond documented micro-motions (sidebar icon tilt, chip icon tilt, tooltip fade) are not fully specified.
 - Form validation states beyond `{component.text-input-focused}` are not extracted for all admin forms.
 - **Theme palette** now follows the supplied neutral light/dark references; use semantic tokens for new components.
-- The v-beta-2 sidebar-navigation data-model details live in `PLANO_SIDEBAR_CONVERSAS_ARTEFATOS.md`.
+- The v-beta-2 sidebar-navigation implementation lives under `frontend/src/components/Sidebar.tsx` and the corresponding backend routers.
 - **v-beta-4 dark hex values are shipped** in `frontend/src/index.css` (`html[data-theme="dark"]`) — treat CSS as source of truth if this file and CSS diverge.
 
 ## NexusLocal Implementation Notes
@@ -982,7 +982,7 @@ From these marketing-only components, we only reuse the **shared tokens** (color
 - [ ] Sidebar navigation (v-beta-2): pin "Conversas" and "Artefatos" as `sidebar-fixed-nav-item` directly below "Novo bate-papo"; build the "Conversas" (`list-page-header` + `list-page-search` + `conversation-list-row` list + `bulk-select-toolbar`) and "Artefatos" (`list-page-header` + `list-page-search` + `artifact-card` grid) full-page views.
 - [ ] Add `conversation-context-menu` (`•••`) to every `conversation-list-row`, with Favoritar/Desfavoritar, Mudar o nome (inline rename), and Apagar (routes through `confirm-delete-modal`, never deletes directly).
 - [ ] Add `sidebar-favorites-section` between the fixed nav items and "Recentes" — conditionally rendered, sorted by `favorited_at DESC`, using the same `conversation-list-row` component as Recentes.
-- [ ] Full data-model, API endpoint, and QA-edge-case breakdown for this feature lives in `PLANO_SIDEBAR_CONVERSAS_ARTEFATOS.md` — follow its phase order (backend → context menu → favorites section → fixed nav items → full pages).
+- [ ] Keep sidebar-navigation backend endpoints, context menu, favorites section, fixed nav items, and full-page views covered by regression checks.
 
 ### Fase 9.5: Memória Adaptativa e Sugestões Dinâmicas
 NexusLocal possui uma inteligência de personalização de usuário inovadora:
