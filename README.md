@@ -13,13 +13,13 @@ The system runs daily in a household Docker Compose deployment behind a Cloudfla
 | :---: | :---: |
 | ![NexusLocal library view](docs/assets/nexuslocal-library.png) | ![NexusLocal artifacts view](docs/assets/nexuslocal-artifacts.png) |
 
-*Screenshots captured with synthetic sample data.*
+*Screenshots captured with synthetic sample data. The geometric artwork labeled `FLUX.1` in the Library preview uses synthetic SVG placeholders.*
 
 ## Core Capabilities
 
 | Area | What is implemented |
 | :--- | :--- |
-| Orchestration | WebSocket streaming (`/ws/chat`), 3-step failover across model families, HTTP 429 cooldowns, per-provider quotas, usage rankings, and parallel multi-model Fusion with a referee model. |
+| Orchestration | WebSocket streaming (`/ws/chat`), bounded failover retries across model families (default: up to 7 attempts within a 45s budget), HTTP 429 cooldowns, per-provider quotas, usage rankings, and parallel multi-model Fusion with a referee model. |
 | Knowledge & Memory | Project workspaces with SHA-256 file deduplication, local FastEmbed retrieval, live context-capacity budgets, episodic user memory, and scheduled dream memory consolidation with snapshots and rollback. |
 | Research & Tools | Persistent web search, multi-step deep research jobs, prompt enhancer, interactive HTML/SVG/code artifacts in a split panel, and Playwright browser automation in a separate container. |
 | Multimodal & UI | Attachments with signed expiring URLs, vision relay fallback for non-vision models, image generation, edge-tts voice output, PWA support, and 8 i18n locales (`de-DE`, `en-US`, `es-419`, `es-ES`, `fr-FR`, `ja`, `ko`, `pt-BR`). |
@@ -94,7 +94,7 @@ python -m pytest backend/tests -q
 # Security guard and migration script tests
 python -m unittest scripts/tests/test_check_sensitive_files.py scripts/tests/test_persistent_data_migration.py -v
 
-# Frontend unit tests, TypeScript check, production build, and i18n check
+# Frontend unit tests, TypeScript check, production build, and i18n usage audit (warn-only)
 cd frontend
 npm ci
 npm test

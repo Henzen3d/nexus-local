@@ -27,7 +27,7 @@ NexusLocal separates a Python FastAPI backend (`backend/`) from a React 18 TypeS
 
 1. Client connects to `/ws/chat` with a JWT token. `backend/ws_origin.py` checks `Origin` against the same allowlist used by HTTP CORS.
 2. `backend/orchestration/build_context.py` builds the prompt with system instructions, optional user memory, project context, attachments, and web search snippets.
-3. `backend/orchestration/resolve_request.py` executes up to 3 failover attempts within a model family. On HTTP 429, `mark_model_exhausted()` records the cooldown and moves to the next candidate while notifying the client over WebSocket.
+3. `backend/orchestration/resolve_request.py` executes bounded failover retries across a model family (configurable via `FAILOVER_MAX_ATTEMPTS`, default `7`, within a `45s` total budget and a `3s` minimum remaining retry budget). On HTTP 429, `mark_model_exhausted()` records the cooldown and moves to the next candidate while notifying the client over WebSocket.
 4. After streaming finishes, the backend detects artifacts, persists the message, and schedules background memory extraction through tracked jobs rather than untracked tasks.
 
 ### Fusion Mode
