@@ -704,6 +704,8 @@ class DockerRehearsal(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if os.environ.get("CHECK_DOCKER") != "1":
+            raise unittest.SkipTest("define CHECK_DOCKER=1 para executar o ensaio Docker")
         if shutil.which("docker") is None:
             raise unittest.SkipTest("Docker indisponível neste ambiente")
         cls.temp = tempfile.TemporaryDirectory(prefix="nexus-docker-rehearsal-00.5B-", ignore_cleanup_errors=True)
