@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+import re
 import time
 import uuid
 from typing import Any, Optional
@@ -172,6 +173,15 @@ async def websocket_chat(ws: WebSocket):
     await ws.accept()
     user_id = user["id"]
     register_socket(user_id, ws)
+    connected_at = time.monotonic()
+    last_turn_id: Optional[str] = None
+    _headers = getattr(ws, "headers", None) or {}
+    _raw_req_id = _headers.get("x-request-id") if hasattr(_headers, "get") else None
+    proxy_request_id = (
+        _raw_req_id
+        if isinstance(_raw_req_id, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", _raw_req_id)
+        else "-"
+    )
 
     db = None
     keepalive_task: asyncio.Task | None = None
@@ -215,6 +225,10 @@ async def websocket_chat(ws: WebSocket):
             if not isinstance(req, dict):
                 await ws.send_json({"type": "error", "message": "Envelope JSON deve ser um objeto."})
                 continue
+
+            _parsed_tid = parse_turn_id(req.get("turn_id"))
+            if _parsed_tid:
+                last_turn_id = _parsed_tid
 
             msg_type = req.get("type") if isinstance(req.get("type"), str) else None
             if msg_type == "ping":
@@ -370,8 +384,17 @@ async def websocket_chat(ws: WebSocket):
                 except Exception:
                     break
 
-    except WebSocketDisconnect:
-        pass
+    except WebSocketDisconnect as exc:
+        close_code = getattr(exc, "code", None)
+        connected_ms = max(0, int((time.monotonic() - connected_at) * 1000))
+        log_fn = logger.info if close_code in (1000, 1001) else logger.warning
+        log_fn(
+            "event=chat_ws_closed close_code=%s connected_ms=%d proxy_request_id=%s",
+            close_code,
+            connected_ms,
+            proxy_request_id,
+            extra={"user_id": user_id, "turn_id": last_turn_id},
+        )
     finally:
         if user and "id" in user:
             unregister_socket(user["id"], ws)

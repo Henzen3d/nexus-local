@@ -25,7 +25,7 @@ jobs:
         run: pip install -r backend/requirements.txt
 
       - name: Run backend pytest suite
-        run: python -m pytest backend/tests -q -k "not test_websocket_disconnect_log"
+        run: python -m pytest backend/tests -q
 
       - name: Run script and migration unit tests
         run: >
