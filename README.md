@@ -9,6 +9,12 @@ The system runs daily in a household Docker Compose deployment behind a Cloudfla
 
 ![NexusLocal chat interface](docs/assets/nexuslocal-chat.png)
 
+| Library | Artifacts |
+| :---: | :---: |
+| ![NexusLocal library view](docs/assets/nexuslocal-library.png) | ![NexusLocal artifacts view](docs/assets/nexuslocal-artifacts.png) |
+
+*Screenshots captured with synthetic sample data.*
+
 ## Core Capabilities
 
 | Area | What is implemented |
