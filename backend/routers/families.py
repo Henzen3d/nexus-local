@@ -107,7 +107,7 @@ async def suggest_family_groupings(current_user: dict = Depends(get_current_user
         """SELECT m.id, m.display_name
            FROM models m
            JOIN providers p ON p.id = m.provider_id
-           WHERE m.enabled = 1 AND p.enabled = 1"""
+           WHERE m.enabled = 1 AND p.enabled = 1 AND p.owner_user_id IS NULL"""
     ) as cur:
         model_rows = await cur.fetchall()
 

@@ -1241,6 +1241,27 @@ async def init_db():
             except Exception as e:
                 logger.info("[database migration] share_admin_key seed: %s", e)
 
+        # Private per-user custom OpenAI-compatible providers
+        try:
+            await db.execute("SELECT owner_user_id FROM providers LIMIT 1")
+        except aiosqlite.OperationalError:
+            await db.execute("ALTER TABLE providers ADD COLUMN owner_user_id TEXT DEFAULT NULL")
+            await db.commit()
+
+        try:
+            await db.execute("SELECT is_custom FROM providers LIMIT 1")
+        except aiosqlite.OperationalError:
+            await db.execute("ALTER TABLE providers ADD COLUMN is_custom INTEGER DEFAULT 0")
+            await db.commit()
+
+        try:
+            await db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_providers_owner ON providers(owner_user_id)"
+            )
+            await db.commit()
+        except (aiosqlite.OperationalError, sqlite3.OperationalError):
+            pass
+
         # Incremental migration check for messages.relay_used / relay_model
         try:
             await db.execute("SELECT relay_used FROM messages LIMIT 1")

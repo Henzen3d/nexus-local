@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import {
   Eye, EyeOff, Save, ToggleLeft, ToggleRight, Database, Sparkles, Users, Trash2, X, Monitor, Sun, Moon, Search, ChevronDown, ChevronRight,
   ChevronLeft, Info, Settings, CreditCard, Shield, Sliders, Volume2, Lock, Link2, LogOut, Check, User, Palette, Type, Smartphone, Trash, Activity,
-  Award, Languages, Brain, Share2, ExternalLink, Key, Compass, Image as ImageIcon, Radar, Terminal
+  Award, Languages, Brain, Share2, ExternalLink, Key, Compass, Image as ImageIcon, Radar, Terminal, Plus
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from '../api/client'
@@ -33,6 +33,7 @@ import { playSpeech, saveTtsPrefs, useTtsPrefs } from '../lib/ttsPlayer'
 import { useIsMobile } from '../hooks/useIsMobile'
 import { UiLevelSelector } from './ui/UiLevelSelector'
 import { ModalDialog } from './ui/ModalDialog'
+import { CustomProviderModal } from './CustomProviderModal'
 
 type Tab = 'general' | 'providers' | 'router' | 'rankings' | 'cache' | 'tools' | 'users' | 'dashboard' | 'memory' | 'proactive' | 'logs'
 
@@ -95,6 +96,7 @@ function AdminPanelMobile() {
   const [cfAccountId, setCfAccountId] = useState('')
   const [syncingAll, setSyncingAll] = useState(false)
   const [syncing, setSyncing] = useState<Record<string, boolean>>({})
+  const [showCustomModal, setShowCustomModal] = useState(false)
   const [searchQueries, setSearchQueries] = useState<Record<string, string>>({})
   const [freeFilters, setFreeFilters] = useState<Record<string, boolean>>({})
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
@@ -294,6 +296,45 @@ function AdminPanelMobile() {
       showToast(t('settings.syncError'), 'error')
     } finally {
       setSyncingAll(false)
+    }
+  }
+
+  const handleCustomProviderCreated = async (res: { providerName: string; modelsCount: number; syncWarning?: string | null }) => {
+    await Promise.all([load(), loadModels()])
+    if (res.syncWarning) {
+      showToast(
+        t('settings.customProviderCreatedWarning', {
+          name: res.providerName,
+          warning: res.syncWarning,
+          defaultValue: `${res.providerName} salvo, mas a sincronização falhou: ${res.syncWarning}`,
+        }),
+        'error'
+      )
+    } else {
+      showToast(
+        t('settings.customProviderCreatedSuccess', {
+          name: res.providerName,
+          count: res.modelsCount,
+          defaultValue: `${res.providerName} adicionado (${res.modelsCount} modelos)`,
+        }),
+        'success'
+      )
+    }
+  }
+
+  const handleDeleteCustomProvider = async (prov: Provider) => {
+    if (!window.confirm(t('settings.customProviderDeleteConfirm', {
+      name: prov.name,
+      defaultValue: `Excluir o provedor privado "${prov.name}" e todos os seus modelos?`,
+    }))) {
+      return
+    }
+    try {
+      await api.deleteCustomProvider(prov.id)
+      await Promise.all([load(), loadModels()])
+      showToast(t('settings.customProviderDeleted', { name: prov.name, defaultValue: `${prov.name} removido` }), 'success')
+    } catch (err: any) {
+      showToast(err?.detail || t('settings.customProviderDeleteError', { defaultValue: 'Erro ao excluir provedor' }), 'error')
     }
   }
 
@@ -878,9 +919,141 @@ function AdminPanelMobile() {
               </button>
             </div>
 
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '4px' }}>
+              <button
+                type="button"
+                className="save-btn"
+                style={{ flex: 1, justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                onClick={() => setShowCustomModal(true)}
+              >
+                <Plus size={14} aria-hidden="true" />
+                {t('settings.addCustomProvider', { defaultValue: 'Novo provedor' })}
+              </button>
+              <button
+                type="button"
+                className="sync-btn"
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={handleSyncAll}
+                disabled={syncingAll || providers.every((p) => !p.has_key)}
+              >
+                {syncingAll ? t('common.syncing') : t('settings.syncAll')}
+              </button>
+            </div>
+
+            {providers.some(p => p.is_custom) && (
+              <>
+                <h2 className="settings-card-section-title" style={{ marginTop: '12px' }}>
+                  🔒 {t('settings.customProvidersSection', { defaultValue: 'Meus provedores privados' })}
+                </h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {providers.filter(p => p.is_custom).map(prov => (
+                    <div key={prov.id} className="settings-card-section">
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '14px 16px', background: 'var(--surface-soft)', borderBottom: '1px solid var(--hairline)' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <h4 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--ink)', margin: 0 }}>{prov.name}</h4>
+                          <span style={{ display: 'block', fontSize: '11.5px', color: 'var(--muted)', fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '200px' }}>
+                            {prov.base_url}
+                          </span>
+                          <span className="tier-badge" style={{ marginTop: '6px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Lock size={11} aria-hidden="true" />
+                            {t('settings.customProviderPrivateBadge', { defaultValue: 'Privado' })}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => handleDeleteCustomProvider(prov)}
+                            aria-label={t('settings.customProviderDelete', { defaultValue: 'Excluir provedor' })}
+                            title={t('settings.customProviderDelete', { defaultValue: 'Excluir provedor' })}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={prov.enabled}
+                            aria-label={prov.name}
+                            className={`toggle-btn ${prov.enabled ? 'on' : 'off'}`}
+                            onClick={() => toggleProvider(prov.id, !prov.enabled)}
+                          >
+                            {prov.enabled ? <ToggleRight size={24} /> : <ToggleLeft size={24} />}
+                          </button>
+                        </div>
+                      </div>
+                      {prov.enabled && (
+                        <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          <button
+                            type="button"
+                            className="sync-btn"
+                            style={{ width: '100%', justifyContent: 'center' }}
+                            disabled={syncing[prov.id]}
+                            onClick={() => handleSync(prov.id)}
+                          >
+                            {syncing[prov.id] ? t('common.syncing') : t('settings.syncModels')}
+                          </button>
+                          <div className="key-field" style={{ padding: 0, border: 'none' }}>
+                            <label style={{ fontSize: '12px', color: 'var(--muted)', fontWeight: 600 }}>{t('settings.apiKey')}</label>
+                            <div className="key-input-row" style={{ marginTop: '6px' }}>
+                              <input
+                                type={showKey[prov.id] ? 'text' : 'password'}
+                                placeholder={prov.has_key ? '••••••••••••••••' : 'Cole sua chave aqui'}
+                                value={keys[prov.id] ?? ''}
+                                onChange={(e) => setKeys({ ...keys, [prov.id]: e.target.value })}
+                                style={{ flex: 1, padding: '8px 12px', background: 'var(--surface-soft)', border: '1px solid var(--hairline)', borderRadius: 'var(--radius-sm)', color: 'var(--ink)', fontSize: '13px' }}
+                              />
+                              <button
+                                type="button"
+                                className={`save-btn ${saved[prov.id] ? 'saved' : ''}`}
+                                onClick={() => saveKey(prov.id)}
+                                disabled={!keys[prov.id]?.trim()}
+                              >
+                                {saved[prov.id] ? t('common.saved') : t('common.save')}
+                              </button>
+                            </div>
+                          </div>
+                          {prov.models.length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                              {(showAllModels[prov.id] ? prov.models : prov.models.slice(0, 6)).map(model => (
+                                <div
+                                  key={model.id}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    padding: '4px 8px',
+                                    background: model.enabled ? 'rgba(204,120,92,0.08)' : 'var(--surface-soft)',
+                                    border: '1px solid',
+                                    borderColor: model.enabled ? 'rgba(204,120,92,0.2)' : 'var(--hairline)',
+                                    borderRadius: 'var(--radius-pill)',
+                                    fontSize: '12px'
+                                  }}
+                                >
+                                  <span style={{ color: model.enabled ? 'var(--ink)' : 'var(--muted)' }}>{model.display_name}</span>
+                                  <button
+                                    type="button"
+                                    aria-pressed={model.enabled}
+                                    aria-label={`${model.enabled ? t('common.deactivate') : t('common.activate')} ${model.display_name}`}
+                                    onClick={() => toggleModel(model.id, !model.enabled)}
+                                    style={{ display: 'flex', alignItems: 'center', color: model.enabled ? 'var(--primary)' : 'var(--muted)' }}
+                                  >
+                                    {model.enabled ? <ToggleRight size={18} /> : <ToggleLeft size={18} />}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
             <h2 className="settings-card-section-title" style={{ marginTop: '12px' }}>🎁 Provedores Gratuitos/Testes</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {providers.filter(p => p.is_free).map(prov => {
+              {providers.filter(p => !p.is_custom && p.is_free).map(prov => {
                 const apiKeyUrl = getProviderApiKeyUrl(prov.id)
                 return (
                 <div key={prov.id} className="settings-card-section">
@@ -1049,7 +1222,7 @@ function AdminPanelMobile() {
 
             <h2 className="settings-card-section-title" style={{ marginTop: '12px' }}>💎 Provedores Pagos</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {providers.filter(p => !p.is_free).map(prov => {
+              {providers.filter(p => !p.is_custom && !p.is_free).map(prov => {
                 const apiKeyUrl = getProviderApiKeyUrl(prov.id)
                 return (
                 <div key={prov.id} className="settings-card-section">
@@ -1875,6 +2048,11 @@ function AdminPanelMobile() {
           )}
         </div>
       </ModalDialog>
+      <CustomProviderModal
+        open={showCustomModal}
+        onClose={() => setShowCustomModal(false)}
+        onCreated={handleCustomProviderCreated}
+      />
     </>
   )
 }
@@ -1897,6 +2075,9 @@ function AdminPanelDesktop() {
   const [saved, setSaved] = useState<Record<string, boolean>>({})
   const [cfAccountId, setCfAccountId] = useState('')
   const [syncingAll, setSyncingAll] = useState(false)
+  const [showCustomModal, setShowCustomModal] = useState(false)
+  const [customBaseUrls, setCustomBaseUrls] = useState<Record<string, string>>({})
+  const [savingBaseUrl, setSavingBaseUrl] = useState<Record<string, boolean>>({})
   const [searchQueries, setSearchQueries] = useState<Record<string, string>>({})
   const [freeFilters, setFreeFilters] = useState<Record<string, boolean>>({})
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
@@ -2162,8 +2343,63 @@ function AdminPanelDesktop() {
     }
   }
 
-  const freeProviders = providers.filter((p) => p.is_free)
-  const paidProviders = providers.filter((p) => !p.is_free)
+  const handleCustomProviderCreated = async (res: { providerName: string; modelsCount: number; syncWarning?: string | null }) => {
+    await Promise.all([load(), loadModels()])
+    if (res.syncWarning) {
+      showToast(
+        t('settings.customProviderCreatedWarning', {
+          name: res.providerName,
+          warning: res.syncWarning,
+          defaultValue: `${res.providerName} salvo, mas a sincronização falhou: ${res.syncWarning}`,
+        }),
+        'error'
+      )
+    } else {
+      showToast(
+        t('settings.customProviderCreatedSuccess', {
+          name: res.providerName,
+          count: res.modelsCount,
+          defaultValue: `${res.providerName} adicionado (${res.modelsCount} modelos)`,
+        }),
+        'success'
+      )
+    }
+  }
+
+  const handleDeleteCustomProvider = async (prov: Provider) => {
+    if (!window.confirm(t('settings.customProviderDeleteConfirm', {
+      name: prov.name,
+      defaultValue: `Excluir o provedor privado "${prov.name}" e todos os seus modelos?`,
+    }))) {
+      return
+    }
+    try {
+      await api.deleteCustomProvider(prov.id)
+      await Promise.all([load(), loadModels()])
+      showToast(t('settings.customProviderDeleted', { name: prov.name, defaultValue: `${prov.name} removido` }), 'success')
+    } catch (err: any) {
+      showToast(err?.detail || t('settings.customProviderDeleteError', { defaultValue: 'Erro ao excluir provedor' }), 'error')
+    }
+  }
+
+  const handleSaveCustomBaseUrl = async (prov: Provider) => {
+    const newUrl = (customBaseUrls[prov.id] ?? prov.base_url).trim().replace(/\/+$/, '')
+    if (!newUrl) return
+    setSavingBaseUrl((prev) => ({ ...prev, [prov.id]: true }))
+    try {
+      await api.updateProvider(prov.id, { base_url: newUrl })
+      await load()
+      showToast(t('settings.customProviderUrlSaved', { defaultValue: 'URL base atualizada' }), 'success')
+    } catch (err: any) {
+      showToast(err?.detail || t('settings.customProviderUrlError', { defaultValue: 'URL base inválida' }), 'error')
+    } finally {
+      setSavingBaseUrl((prev) => ({ ...prev, [prov.id]: false }))
+    }
+  }
+
+  const customProviders = providers.filter((p) => p.is_custom)
+  const freeProviders = providers.filter((p) => !p.is_custom && p.is_free)
+  const paidProviders = providers.filter((p) => !p.is_custom && !p.is_free)
 
   const renderProvider = (prov: Provider) => {
     const q = (searchQueries[prov.id] || '').toLowerCase().trim()
@@ -2209,6 +2445,12 @@ function AdminPanelDesktop() {
                   <ExternalLink size={15} />
                 </a>
               )}
+              {prov.is_custom && (
+                <span className="tier-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <Lock size={11} aria-hidden="true" />
+                  {t('settings.customProviderPrivateBadge', { defaultValue: 'Privado' })}
+                </span>
+              )}
               {prov.is_free ? (
                 <span className="tier-badge free" title={t('settings.offersFree')}>
                   <span className="tier-badge-dot" aria-hidden="true" />
@@ -2250,6 +2492,17 @@ function AdminPanelDesktop() {
                 {t('settings.getApiKey')}
               </a>
             ) : null}
+            {prov.is_custom && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => handleDeleteCustomProvider(prov)}
+                title={t('settings.customProviderDelete', { defaultValue: 'Excluir provedor' })}
+                aria-label={t('settings.customProviderDelete', { defaultValue: 'Excluir provedor' })}
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
             <button
               type="button"
               role="switch"
@@ -2267,6 +2520,30 @@ function AdminPanelDesktop() {
 
         {isExpanded && (
           <div className="provider-body" style={{ padding: '20px', borderTop: '1px solid var(--hairline)' }}>
+            {prov.is_custom && (
+              <div className="key-field" style={{ marginBottom: '14px' }}>
+                <label style={{ display: 'block', marginBottom: '6px' }}>
+                  {t('settings.customProviderBaseUrl', { defaultValue: 'URL base (HTTPS)' })}
+                </label>
+                <div className="key-input-row">
+                  <input
+                    type="url"
+                    value={customBaseUrls[prov.id] ?? prov.base_url}
+                    onChange={(e) => setCustomBaseUrls((prev) => ({ ...prev, [prov.id]: e.target.value }))}
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: '13px' }}
+                  />
+                  <button
+                    type="button"
+                    className="save-btn"
+                    onClick={() => handleSaveCustomBaseUrl(prov)}
+                    disabled={savingBaseUrl[prov.id] || (customBaseUrls[prov.id] ?? prov.base_url).trim().replace(/\/+$/, '') === prov.base_url.replace(/\/+$/, '')}
+                  >
+                    <Save size={14} />
+                    {t('common.save')}
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="key-field">
               {prov.id === 'cloudflare' && (
                 <div style={{ marginBottom: '12px' }}>
@@ -2903,18 +3180,41 @@ function AdminPanelDesktop() {
                     <h2 style={{ fontSize: '18px', fontWeight: 600, color: 'var(--ink)', margin: 0 }}>{t('settings.providersTitle')}</h2>
                     <p style={{ fontSize: '13px', color: 'var(--muted)', marginTop: '2px' }}>{t('settings.providersDesc')}</p>
                   </div>
-                  <button
-                    type="button"
-                    className="sync-btn"
-                    onClick={handleSyncAll}
-                    disabled={syncingAll || providers.every((p) => !p.has_key)}
-                    style={{ padding: '8px 16px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}
-                  >
-                    {syncingAll ? t('common.syncing') : t('settings.syncAll')}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="save-btn"
+                      onClick={() => setShowCustomModal(true)}
+                      style={{ padding: '8px 14px', borderRadius: 'var(--radius-md)', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      {t('settings.addCustomProvider', { defaultValue: 'Novo provedor' })}
+                    </button>
+                    <button
+                      type="button"
+                      className="sync-btn"
+                      onClick={handleSyncAll}
+                      disabled={syncingAll || providers.every((p) => !p.has_key)}
+                      style={{ padding: '8px 16px', borderRadius: 'var(--radius-md)', fontSize: '13px' }}
+                    >
+                      {syncingAll ? t('common.syncing') : t('settings.syncAll')}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="providers-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '24px', marginTop: '16px' }}>
+                  {customProviders.length > 0 && (
+                    <>
+                      <div className="admin-section">
+                        <h3 className="section-title">🔒 {t('settings.customProvidersSection', { defaultValue: 'Meus provedores privados' })}</h3>
+                        <p className="section-desc">{t('settings.customProvidersSectionDesc', { defaultValue: 'Provedores OpenAI-compatíveis cadastrados por você. Eles ficam disponíveis apenas na sua conta.' })}</p>
+                        <div className="providers-list">
+                          {customProviders.map(renderProvider)}
+                        </div>
+                      </div>
+                      <div className="admin-divider" />
+                    </>
+                  )}
                   <div className="admin-section">
                     <h3 className="section-title">🎁 {t('settings.providersFreeSection')}</h3>
                     <p className="section-desc">{t('settings.providersFreeSectionDesc')}</p>
@@ -3076,6 +3376,11 @@ function AdminPanelDesktop() {
           </div>
         </main>
       </div>
+      <CustomProviderModal
+        open={showCustomModal}
+        onClose={() => setShowCustomModal(false)}
+        onCreated={handleCustomProviderCreated}
+      />
     </ModalDialog>
   )
 }

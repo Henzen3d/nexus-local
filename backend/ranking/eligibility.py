@@ -81,13 +81,15 @@ async def check_candidate_eligibility(
 
     # 5. Consulta ativações e status no banco
     import sqlite3
+    owner_user_id = None
     try:
         async with db.execute("""
             SELECT COALESCE(ums.enabled, m.enabled), COALESCE(ups.enabled, p.enabled),
                    COALESCE(q.status, 'available'),
                    q.estimated_reset_at,
                    q.known_rpm, q.known_rpd,
-                   q.current_minute_count, q.current_day_count
+                   q.current_minute_count, q.current_day_count,
+                   p.owner_user_id
             FROM models m
             JOIN providers p ON p.id = m.provider_id
             LEFT JOIN user_provider_settings ups ON ups.provider_id = p.id AND ups.user_id = ?
@@ -104,7 +106,8 @@ async def check_candidate_eligibility(
                        COALESCE(q.status, 'available'),
                        q.estimated_reset_at,
                        q.known_rpm, q.known_rpd,
-                       q.current_minute_count, q.current_day_count
+                       q.current_minute_count, q.current_day_count,
+                       NULL
                 FROM models m
                 JOIN providers p ON p.id = m.provider_id
                 LEFT JOIN model_quota_status q ON q.model_id = m.id
@@ -117,7 +120,7 @@ async def check_candidate_eligibility(
                 SELECT m.enabled, p.enabled,
                        COALESCE(q.status, 'available'),
                        q.estimated_reset_at,
-                       NULL, NULL, NULL, NULL
+                       NULL, NULL, NULL, NULL, NULL
                 FROM models m
                 JOIN providers p ON p.id = m.provider_id
                 LEFT JOIN model_quota_status q ON q.model_id = m.id
@@ -128,7 +131,9 @@ async def check_candidate_eligibility(
     if not row:
         return EligibilityResult(False, "candidate_not_found")
 
-    m_enabled, p_enabled, q_status, reset_at, known_rpm, known_rpd, min_count, day_count = row
+    m_enabled, p_enabled, q_status, reset_at, known_rpm, known_rpd, min_count, day_count, owner_user_id = row
+    if owner_user_id and owner_user_id != user_id:
+        return EligibilityResult(False, "provider_private")
 
     # Modelo ou Provedor Desativado / MODEL_DEPRECATED
     if not m_enabled:

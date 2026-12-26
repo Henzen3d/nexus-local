@@ -1316,6 +1316,8 @@ export interface Provider {
   share_admin_keys_global?: boolean
   enabled: boolean
   is_free: boolean
+  /** Provedor privado cadastrado pelo próprio usuário (não compartilhado) */
+  is_custom?: boolean
   models: ProviderModel[]
   masked_key?: string
   account_id?: string | null

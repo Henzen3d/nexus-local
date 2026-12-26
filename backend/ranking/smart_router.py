@@ -927,7 +927,7 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
         models_data = [dict(m) for m in _MODEL_CACHE]
     else:
         joins = ""
-        filters = "m.enabled = 1 AND p.enabled = 1"
+        filters = "m.enabled = 1 AND p.enabled = 1 AND p.owner_user_id IS NULL"
         params = ()
         hide_unconfirmed = False
         if user_id:
@@ -938,9 +938,10 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
             """
             filters = (
                 "COALESCE(ums.enabled, m.enabled) = 1 AND COALESCE(ups.enabled, p.enabled) = 1 "
+                "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) "
                 f"AND {USABLE_KEY_CONDITION_SQL}"
             )
-            params = (user_id, user_id, user_id)
+            params = (user_id, user_id, user_id, user_id)
             hide_unconfirmed = await load_hide_unconfirmed_flag(db)
         query = f"""
             SELECT m.id, m.provider_id, m.name, m.display_name, m.context_length,
@@ -1002,7 +1003,7 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
 
     # Quota e ativação de provedores são estados voláteis; mantê-los em tempo real mesmo
     # enquanto o join do catálogo/ranking está em cache (TTL 30s).
-    async with db.execute("SELECT id FROM providers WHERE enabled = 1") as cur:
+    async with db.execute("SELECT id FROM providers WHERE enabled = 1 AND owner_user_id IS NULL") as cur:
         enabled_provider_ids = {row[0] for row in await cur.fetchall()}
     models_data = [m for m in models_data if m["provider_id"] in enabled_provider_ids]
 
@@ -1410,10 +1411,11 @@ async def route_dream_candidates(
         LEFT JOIN model_quota_status mqs ON mqs.model_id = m.id
         WHERE COALESCE(ums.enabled, m.enabled) = 1
           AND COALESCE(ups.enabled, p.enabled) = 1
+          AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
           AND {key_clause}
           AND COALESCE(mqs.status, 'available') NOT IN ('exhausted', 'cooldown')
     """
-    params_full = [user_id, user_id] + list(key_params)
+    params_full = [user_id, user_id, user_id or ""] + list(key_params)
 
     try:
         async with db.execute(query_full, tuple(params_full)) as cur:

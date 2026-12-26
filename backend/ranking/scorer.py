@@ -320,9 +320,10 @@ async def build_ranking_overview(
         LEFT JOIN user_api_keys k ON k.provider_id = p.id AND k.user_id = ?
         LEFT JOIN user_provider_settings ups ON ups.provider_id = p.id AND ups.user_id = ?
         LEFT JOIN user_model_settings ums ON ums.model_id = m.id AND ums.user_id = ?
+        WHERE (p.owner_user_id IS NULL OR p.owner_user_id = ?)
     """
     try:
-        async with db.execute(query, (user_id or "", user_id or "", user_id or "")) as cursor:
+        async with db.execute(query, (user_id or "", user_id or "", user_id or "", user_id or "")) as cursor:
             rows = await cursor.fetchall()
     except Exception as e:
         logger.error(f"Erro ao montar visão do ranking: {e}")

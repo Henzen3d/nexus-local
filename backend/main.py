@@ -104,7 +104,9 @@ async def run_auto_sync():
     db = await get_db()
     providers_to_sync = []
     try:
-        async with db.execute("SELECT id FROM providers WHERE enabled = 1 AND api_key != ''") as cur:
+        async with db.execute(
+            "SELECT id FROM providers WHERE enabled = 1 AND api_key != '' AND COALESCE(is_custom, 0) = 0"
+        ) as cur:
             providers = await cur.fetchall()
 
         for (provider_id,) in providers:

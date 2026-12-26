@@ -8,7 +8,8 @@ import re
 import uuid
 from backend.database import get_db
 from backend.logging_config import get_logger
-from backend.models import ProviderUpdate, ModelToggle, ModelUpdate, FreeRegistryConfigUpdate
+from backend.models import ProviderUpdate, CustomProviderCreate, ModelToggle, ModelUpdate, FreeRegistryConfigUpdate
+from backend.providers.custom import validate_custom_base_url, make_custom_provider_id
 
 logger = get_logger(__name__)
 
@@ -52,19 +53,44 @@ def derive_display_name(model_id: str) -> str:
     return " ".join(formatted_words)
 
 
+async def _fetch_provider_meta(db, provider_id: str):
+    async with db.execute(
+        "SELECT id, owner_user_id, COALESCE(is_custom, 0), COALESCE(is_free, 0), base_url FROM providers WHERE id = ?",
+        (provider_id,),
+    ) as cur:
+        return await cur.fetchone()
+
+
+def _ensure_provider_accessible(row, user_id: str):
+    """Raise 404 if provider does not exist or belongs to another user."""
+    if not row:
+        raise HTTPException(status_code=404, detail="Provedor não encontrado.")
+    owner_user_id = row[1]
+    if owner_user_id and owner_user_id != user_id:
+        raise HTTPException(status_code=404, detail="Provedor não encontrado.")
+
+
 async def sync_provider_models(provider_id: str, db, custom_api_key: str = None, recompute_scores: bool = True) -> dict:
     async with db.execute(
-        "SELECT base_url, api_key, enabled FROM providers WHERE id = ?", (provider_id,)
+        "SELECT base_url, api_key, enabled, COALESCE(is_custom, 0), COALESCE(is_free, 0), owner_user_id FROM providers WHERE id = ?",
+        (provider_id,),
     ) as cur:
         row = await cur.fetchone()
     if not row:
         return {"updated": 0, "skipped": 0, "errors": [f"Provider {provider_id} nao encontrado"]}
-    base_url, global_api_key, enabled = row
+    base_url, global_api_key, enabled, is_custom, prov_is_free, owner_user_id = row
+    is_custom_bool = bool(is_custom)
+    if is_custom_bool:
+        try:
+            base_url = await validate_custom_base_url(base_url)
+        except ValueError as exc:
+            return {"updated": 0, "skipped": 0, "errors": [str(exc)]}
     
     from backend.providers.registry import resolve_env_api_key
 
-    api_key = custom_api_key if custom_api_key else global_api_key
-    api_key = resolve_env_api_key(provider_id, api_key)
+    api_key = custom_api_key if custom_api_key else ("" if is_custom_bool else global_api_key)
+    if not is_custom_bool:
+        api_key = resolve_env_api_key(provider_id, api_key)
 
     if not api_key and provider_id != "ollama":
         return {"updated": 0, "skipped": 0, "errors": ["Chave de API nao configurada"]}
@@ -183,7 +209,9 @@ async def sync_provider_models(provider_id: str, db, custom_api_key: str = None,
             (provider_id == "openrouter" and item.get("confirmed_free", model_name.endswith(":free")))
             or provider_id in ("llm7", "agnes", "freetheai", "orcarouter", "inkstone")
             or (provider_id == "bynara" and model_name in ("agnes-2.5-flash", "laguna-s-2.1", "nemotron-3-ultra-free", "nemotron-3.5-lightning-free"))
+            or (is_custom_bool and bool(prov_is_free))
         ) else 0
+        default_enabled = 1 if (is_custom_bool or is_auto_free) else 0
 
         fetched_supports_vision = bool(item.get("supports_vision", False))
         new_sv = 1 if fetched_supports_vision else 0
@@ -216,14 +244,21 @@ async def sync_provider_models(provider_id: str, db, custom_api_key: str = None,
             await db.execute(
                 """INSERT INTO models (id, provider_id, name, display_name, context_length, context_source, enabled, confirmed_free, supports_vision, reasoning_control, reasoning_levels, reasoning_default, reasoning_control_source)
                    VALUES (?, ?, ?, ?, ?, 'api', ?, ?, ?, 'none', NULL, NULL, 'unset')""",
-                (db_model_id, provider_id, model_name, display_name, context_length, is_auto_free, is_auto_free, 1 if fetched_supports_vision else 0)
+                (db_model_id, provider_id, model_name, display_name, context_length, default_enabled, is_auto_free, 1 if fetched_supports_vision else 0)
             )
+            if is_custom_bool and owner_user_id:
+                await db.execute(
+                    """INSERT OR IGNORE INTO user_model_settings (user_id, model_id, enabled)
+                       VALUES (?, ?, 1)""",
+                    (owner_user_id, db_model_id),
+                )
             updated_count += 1
             inserted_count += 1
 
     # Executa o matching do registry para auto-habilitar modelos recém-sincronizados que sejam confirmados como free
-    from backend.free_registry.matcher import match_registry_to_models
-    await match_registry_to_models(db)
+    if not is_custom_bool:
+        from backend.free_registry.matcher import match_registry_to_models
+        await match_registry_to_models(db)
 
     # Disables models that are NOT returned by the API (excluding overridden ones)
     # This runs AFTER match_registry to guarantee dead models (e.g. 404 models) stay disabled.
@@ -333,13 +368,15 @@ async def list_providers(current_user: dict = Depends(get_current_user)):
                       COALESCE(ups.enabled, p.enabled) as enabled, p.is_free,
                       NULLIF(TRIM(k.api_key), '') as active_key,
                       0 as share_admin_key,
-                      k.account_id
+                      k.account_id,
+                      COALESCE(p.is_custom, 0) as is_custom
                FROM providers p
                LEFT JOIN user_api_keys k ON k.provider_id = p.id AND k.user_id = ?
                LEFT JOIN user_provider_settings ups ON ups.provider_id = p.id AND ups.user_id = ?
                WHERE p.id != 'free_registry'
+                 AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
                ORDER BY p.name""",
-            (current_user["id"], current_user["id"]),
+            (current_user["id"], current_user["id"], current_user["id"]),
         ) as cur:
             providers = await cur.fetchall()
 
@@ -367,12 +404,13 @@ async def list_providers(current_user: dict = Depends(get_current_user)):
             active_key = (p[6] or "").strip()
             share_admin_key = bool(p[7])
             account_id = (p[8] or "").strip() if len(p) > 8 and p[8] else ""
+            is_custom = bool(p[9]) if len(p) > 9 else False
             # Sentinela "free" no DB não é chave real — resolve via env (ZenMux etc.)
             if is_key_sentinel(active_key):
                 active_key = ""
             is_shared = False
 
-            if not active_key:
+            if not active_key and not is_custom:
                 if pid == "zenmux" and current_user.get("role") == "admin":
                     active_key = resolve_env_api_key(pid, None)
                 elif pid in ("orcarouter", "bynara", "freetheai", "llm7", "inkstone"):
@@ -411,6 +449,7 @@ async def list_providers(current_user: dict = Depends(get_current_user)):
                 "share_admin_keys_global": share_admin_keys_global,
                 "enabled": bool(p[4]),
                 "is_free": bool(p[5]),
+                "is_custom": is_custom,
                 "masked_key": masked_key,
                 "last_sync_at": sync_meta_at.get(pid),
                 "last_sync_report": sync_meta_reports.get(pid),
@@ -472,10 +511,13 @@ async def list_all_models(current_user: dict = Depends(get_current_user)):
                LEFT JOIN user_model_settings ums ON ums.model_id = m.id AND ums.user_id = ?
                LEFT JOIN model_rankings r ON r.model_id = m.id
                LEFT JOIN model_quota_status q ON q.model_id = m.id
-               WHERE COALESCE(ums.enabled, m.enabled) = 1 AND COALESCE(ups.enabled, p.enabled) = 1 AND {key_condition}
+               WHERE COALESCE(ums.enabled, m.enabled) = 1
+                 AND COALESCE(ups.enabled, p.enabled) = 1
+                 AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
+                 AND {key_condition}
                ORDER BY COALESCE(r.nexuslocal_score, -1) DESC, p.name, m.display_name"""
 
-        async with db.execute(query, (current_user["id"], current_user["id"], current_user["id"])) as cur:
+        async with db.execute(query, (current_user["id"], current_user["id"], current_user["id"], current_user["id"])) as cur:
             rows = await cur.fetchall()
             
         sync_meta_at: dict[str, str] = {}
@@ -532,18 +574,196 @@ async def list_all_models(current_user: dict = Depends(get_current_user)):
 
 
 
+@router.post("/providers", status_code=201)
+async def create_custom_provider(body: CustomProviderCreate, current_user: dict = Depends(get_current_user)):
+    name = (body.name or "").strip()
+    if len(name) < 2 or len(name) > 60:
+        raise HTTPException(status_code=400, detail="O nome do provedor deve ter entre 2 e 60 caracteres.")
+    api_key = (body.api_key or "").strip()
+    if not api_key:
+        raise HTTPException(status_code=400, detail="A chave de API é obrigatória.")
+    try:
+        base_url = await validate_custom_base_url(body.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    manual_model_id = (body.manual_model_id or "").strip() or None
+    user_id = current_user["id"]
+    is_free_val = 1 if body.is_free else 0
+
+    db = await get_db()
+    try:
+        async with db.execute(
+            """SELECT id FROM providers
+               WHERE owner_user_id = ? AND COALESCE(is_custom, 0) = 1 AND RTRIM(base_url, '/') = ?""",
+            (user_id, base_url),
+        ) as cur:
+            if await cur.fetchone():
+                raise HTTPException(
+                    status_code=409,
+                    detail="Você já possui um provedor privado cadastrado com esta URL base.",
+                )
+
+        base_pid = make_custom_provider_id(user_id, name)
+        provider_id = base_pid
+        suffix = 2
+        while True:
+            async with db.execute("SELECT 1 FROM providers WHERE id = ?", (provider_id,)) as cur:
+                if not await cur.fetchone():
+                    break
+            provider_id = f"{base_pid}-{suffix}"
+            suffix += 1
+
+        await db.execute(
+            """INSERT INTO providers (id, name, base_url, api_key, enabled, is_free, is_local, share_admin_key, owner_user_id, is_custom)
+               VALUES (?, ?, ?, '', 1, ?, 0, 0, ?, 1)""",
+            (provider_id, name, base_url, is_free_val, user_id),
+        )
+        await db.execute(
+            """INSERT INTO user_api_keys (user_id, provider_id, api_key)
+               VALUES (?, ?, ?)
+               ON CONFLICT(user_id, provider_id) DO UPDATE SET api_key = excluded.api_key""",
+            (user_id, provider_id, api_key),
+        )
+        await db.execute(
+            """INSERT INTO user_provider_settings (user_id, provider_id, enabled)
+               VALUES (?, ?, 1)
+               ON CONFLICT(user_id, provider_id) DO UPDATE SET enabled = 1""",
+            (user_id, provider_id),
+        )
+        await db.commit()
+
+        sync_result = await sync_provider_models(provider_id, db, custom_api_key=api_key)
+        sync_warning = "; ".join(sync_result.get("errors", [])) if sync_result.get("errors") else None
+
+        if manual_model_id:
+            db_model_id = f"{provider_id}/{manual_model_id}"
+            async with db.execute("SELECT 1 FROM models WHERE id = ?", (db_model_id,)) as cur:
+                exists = await cur.fetchone() is not None
+            if not exists:
+                display_name = derive_display_name(manual_model_id)
+                await db.execute(
+                    """INSERT INTO models (id, provider_id, name, display_name, context_length, context_source, enabled, confirmed_free, supports_vision, reasoning_control, reasoning_levels, reasoning_default, reasoning_control_source)
+                       VALUES (?, ?, ?, ?, 8192, 'manual', 1, ?, 0, 'none', NULL, NULL, 'unset')""",
+                    (db_model_id, provider_id, manual_model_id, display_name, is_free_val),
+                )
+                await db.execute(
+                    """INSERT OR IGNORE INTO user_model_settings (user_id, model_id, enabled)
+                       VALUES (?, ?, 1)""",
+                    (user_id, db_model_id),
+                )
+                await db.commit()
+
+        try:
+            from backend.ranking.smart_router import invalidate_model_cache
+            invalidate_model_cache()
+        except Exception:
+            pass
+
+        async with db.execute(
+            "SELECT COUNT(*) FROM models WHERE provider_id = ?",
+            (provider_id,),
+        ) as cur:
+            cnt_row = await cur.fetchone()
+            models_count = int(cnt_row[0] or 0) if cnt_row else 0
+
+        masked_key = "***" if len(api_key) <= 8 else f"{api_key[:6]}...{api_key[-4:]}"
+        return {
+            "ok": True,
+            "provider": {
+                "id": provider_id,
+                "name": name,
+                "base_url": base_url,
+                "enabled": True,
+                "is_free": bool(is_free_val),
+                "is_custom": True,
+                "has_key": True,
+                "has_personal_key": True,
+                "masked_key": masked_key,
+                "models_count": models_count,
+            },
+            "sync_result": sync_result,
+            "sync_warning": sync_warning,
+        }
+    finally:
+        await db.close()
+
+
+@router.delete("/providers/{provider_id}")
+async def delete_custom_provider(provider_id: str, current_user: dict = Depends(get_current_user)):
+    db = await get_db()
+    try:
+        row = await _fetch_provider_meta(db, provider_id)
+        if not row or not bool(row[2]) or row[1] != current_user["id"]:
+            raise HTTPException(status_code=404, detail="Provedor não encontrado.")
+
+        async with db.execute("SELECT id FROM models WHERE provider_id = ?", (provider_id,)) as cur:
+            model_ids = [r[0] for r in await cur.fetchall()]
+
+        if model_ids:
+            placeholders = ",".join("?" for _ in model_ids)
+            for tbl in ("user_model_settings", "model_rankings", "model_quota_status", "model_overrides"):
+                try:
+                    await db.execute(f"DELETE FROM {tbl} WHERE model_id IN ({placeholders})", tuple(model_ids))
+                except Exception:
+                    pass
+
+        await db.execute("DELETE FROM user_api_keys WHERE provider_id = ?", (provider_id,))
+        await db.execute("DELETE FROM user_provider_settings WHERE provider_id = ?", (provider_id,))
+        await db.execute("DELETE FROM models WHERE provider_id = ?", (provider_id,))
+        await db.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
+        await db.execute(
+            "DELETE FROM meta WHERE key IN (?, ?)",
+            (f"last_sync_{provider_id}", f"last_sync_report_{provider_id}"),
+        )
+        await db.commit()
+        try:
+            from backend.ranking.smart_router import invalidate_model_cache
+            invalidate_model_cache()
+        except Exception:
+            pass
+        return {"ok": True}
+    finally:
+        await db.close()
+
+
 @router.patch("/providers/{provider_id}")
 async def update_provider(provider_id: str, body: ProviderUpdate, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
+        prov_row = await _fetch_provider_meta(db, provider_id)
+        _ensure_provider_accessible(prov_row, current_user["id"])
+        is_custom = bool(prov_row[2])
+        is_owner = prov_row[1] == current_user["id"]
+
         should_sync = False
-        if body.base_url is not None:
-            if current_user.get("role") != "admin":
-                raise HTTPException(status_code=403, detail="Apenas administradores podem alterar a URL base do provedor.")
+        if body.name is not None:
+            if not (is_custom and is_owner):
+                raise HTTPException(status_code=403, detail="Apenas o dono pode renomear um provedor privado.")
+            clean_name = body.name.strip()
+            if len(clean_name) < 2 or len(clean_name) > 60:
+                raise HTTPException(status_code=400, detail="O nome do provedor deve ter entre 2 e 60 caracteres.")
             await db.execute(
-                "UPDATE providers SET base_url = ? WHERE id = ?",
-                (body.base_url, provider_id),
+                "UPDATE providers SET name = ? WHERE id = ?",
+                (clean_name, provider_id),
             )
+        if body.base_url is not None:
+            if is_custom and is_owner:
+                try:
+                    new_base_url = await validate_custom_base_url(body.base_url)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc))
+                await db.execute(
+                    "UPDATE providers SET base_url = ? WHERE id = ?",
+                    (new_base_url, provider_id),
+                )
+            else:
+                if current_user.get("role") != "admin":
+                    raise HTTPException(status_code=403, detail="Apenas administradores podem alterar a URL base do provedor.")
+                await db.execute(
+                    "UPDATE providers SET base_url = ? WHERE id = ?",
+                    (body.base_url, provider_id),
+                )
         if body.api_key is not None and body.api_key.strip():
             # Insere ou atualiza na tabela user_api_keys
             acc_id = None
@@ -570,7 +790,7 @@ async def update_provider(provider_id: str, body: ProviderUpdate, current_user: 
                    ON CONFLICT(user_id, provider_id) DO UPDATE SET enabled = excluded.enabled""",
                 (current_user["id"], provider_id, enabled_val),
             )
-            if current_user.get("role") == "admin":
+            if current_user.get("role") == "admin" or (is_custom and is_owner):
                 await db.execute(
                     "UPDATE providers SET enabled = ? WHERE id = ?",
                     (enabled_val, provider_id),
@@ -593,13 +813,27 @@ async def update_provider(provider_id: str, body: ProviderUpdate, current_user: 
 async def toggle_model(model_id: str, body: ModelUpdate, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
+        async with db.execute(
+            """SELECT p.id, p.owner_user_id, COALESCE(p.is_custom, 0)
+               FROM models m JOIN providers p ON p.id = m.provider_id
+               WHERE m.id = ?""",
+            (model_id,),
+        ) as cur:
+            owner_row = await cur.fetchone()
+        if not owner_row:
+            raise HTTPException(status_code=404, detail="Modelo não encontrado.")
+        model_owner_id = owner_row[1]
+        is_custom_model = bool(owner_row[2])
+        if model_owner_id and model_owner_id != current_user["id"]:
+            raise HTTPException(status_code=404, detail="Modelo não encontrado.")
+
         if (
             body.context_length is not None
             or body.reasoning_control is not None
             or body.reasoning_levels is not None
             or body.reasoning_default is not None
             or body.reasoning_control_source is not None
-        ) and current_user.get("role") != "admin":
+        ) and current_user.get("role") != "admin" and not (is_custom_model and model_owner_id == current_user["id"]):
             raise HTTPException(status_code=403, detail="Apenas administradores podem alterar configurações avançadas de modelo.")
 
         if body.enabled is not None:
@@ -610,7 +844,7 @@ async def toggle_model(model_id: str, body: ModelUpdate, current_user: dict = De
                    ON CONFLICT(user_id, model_id) DO UPDATE SET enabled = excluded.enabled""",
                 (current_user["id"], model_id, enabled_val),
             )
-            if current_user.get("role") == "admin":
+            if current_user.get("role") == "admin" or (is_custom_model and model_owner_id == current_user["id"]):
                 await db.execute(
                     "UPDATE models SET enabled = ? WHERE id = ?",
                     (enabled_val, model_id),
@@ -684,6 +918,11 @@ async def confirm_model_free(model_id: str, current_user: dict = Depends(require
 async def toggle_all_provider_models(provider_id: str, body: ModelToggle, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
+        prov_row = await _fetch_provider_meta(db, provider_id)
+        _ensure_provider_accessible(prov_row, current_user["id"])
+        is_custom = bool(prov_row[2])
+        is_owner = prov_row[1] == current_user["id"]
+
         enabled_val = 1 if body.enabled else 0
         # OpenRouter has a mixed catalog. Paid models require an individual opt-in.
         eligible = "provider_id = ?"
@@ -695,7 +934,7 @@ async def toggle_all_provider_models(provider_id: str, body: ModelToggle, curren
                ON CONFLICT(user_id, model_id) DO UPDATE SET enabled = excluded.enabled""",
             (current_user["id"], enabled_val, provider_id),
         )
-        if current_user.get("role") == "admin":
+        if current_user.get("role") == "admin" or (is_custom and is_owner):
             await db.execute(
                 f"UPDATE models SET enabled = ? WHERE {eligible}",
                 (enabled_val, provider_id),
@@ -707,6 +946,8 @@ async def toggle_all_provider_models(provider_id: str, body: ModelToggle, curren
         except Exception:
             pass
         return {"ok": True}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -717,9 +958,10 @@ async def toggle_all_provider_models(provider_id: str, body: ModelToggle, curren
 async def sync_all_providers(current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
-        # Pega todos os providers ativos
+        # Pega todos os providers ativos visíveis para o usuário
         async with db.execute(
-            "SELECT id FROM providers WHERE enabled = 1"
+            "SELECT id FROM providers WHERE enabled = 1 AND (owner_user_id IS NULL OR owner_user_id = ?)",
+            (current_user["id"],),
         ) as cur:
             providers = await cur.fetchall()
             
@@ -749,6 +991,8 @@ async def sync_all_providers(current_user: dict = Depends(get_current_user)):
 async def sync_provider(provider_id: str, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
+        prov_row = await _fetch_provider_meta(db, provider_id)
+        _ensure_provider_accessible(prov_row, current_user["id"])
         async with db.execute(
             "SELECT api_key FROM user_api_keys WHERE user_id = ? AND provider_id = ?",
             (current_user["id"], provider_id),
@@ -757,6 +1001,8 @@ async def sync_provider(provider_id: str, current_user: dict = Depends(get_curre
         
         api_key = row[0] if row else None
         result = await sync_provider_models(provider_id, db, custom_api_key=api_key)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -770,6 +1016,8 @@ async def sync_provider(provider_id: str, current_user: dict = Depends(get_curre
 async def sync_models_endpoint(provider_id: str, current_user: dict = Depends(get_current_user)):
     db = await get_db()
     try:
+        prov_row = await _fetch_provider_meta(db, provider_id)
+        _ensure_provider_accessible(prov_row, current_user["id"])
         async with db.execute(
             "SELECT api_key FROM user_api_keys WHERE user_id = ? AND provider_id = ?",
             (current_user["id"], provider_id),
@@ -779,6 +1027,8 @@ async def sync_models_endpoint(provider_id: str, current_user: dict = Depends(ge
         api_key = row[0] if row else None
         res = await sync_provider_models(provider_id, db, custom_api_key=api_key)
         return res
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
@@ -929,8 +1179,12 @@ async def set_family_provider_key(
         async with db.execute("SELECT id FROM users WHERE id = ?", (user_id,)) as cur:
             if not await cur.fetchone():
                 raise HTTPException(status_code=404, detail="Usuário não encontrado.")
-        async with db.execute("SELECT id FROM providers WHERE id = ?", (provider_id,)) as cur:
-            if not await cur.fetchone():
+        async with db.execute(
+            "SELECT id, owner_user_id FROM providers WHERE id = ?",
+            (provider_id,),
+        ) as cur:
+            prov_row = await cur.fetchone()
+            if not prov_row or (prov_row[1] and prov_row[1] != user_id):
                 raise HTTPException(status_code=404, detail="Provedor não encontrado.")
         await db.execute(
             """INSERT INTO user_api_keys (user_id, provider_id, api_key)

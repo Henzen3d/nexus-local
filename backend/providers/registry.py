@@ -59,14 +59,17 @@ async def is_admin_key_shared_for_provider(db: aiosqlite.Connection, provider_id
 
 async def get_provider(provider_id: str, db: aiosqlite.Connection, user_id: str = None):
     async with db.execute(
-        "SELECT base_url, api_key, enabled, is_free FROM providers WHERE id = ?",
+        "SELECT base_url, api_key, enabled, is_free, owner_user_id, COALESCE(is_custom, 0) FROM providers WHERE id = ?",
         (provider_id,),
     ) as cur:
         row = await cur.fetchone()
 
     if not row:
         raise ValueError(f"Provider '{provider_id}' not found.")
-    base_url, _global_key, enabled, _is_free = row
+    base_url, _global_key, enabled, _is_free, owner_user_id, is_custom = row
+    is_custom_bool = bool(is_custom)
+    if owner_user_id and owner_user_id != user_id:
+        raise ValueError(f"Provider '{provider_id}' not found.")
     if not enabled:
         raise ValueError(f"Provider '{provider_id}' is disabled.")
         
@@ -82,10 +85,11 @@ async def get_provider(provider_id: str, db: aiosqlite.Connection, user_id: str 
 
     # Família: cada conta usa só a própria chave. Sem herança da chave global
     # nem da chave de outro usuário. ZenMux no .env fica só para o admin.
+    # Provedores privados (is_custom == 1) nunca caem para env ou chave global.
     # Provedores com chaves gratuitas compartilhadas (OrcaRouter, Bynara, FreeTheAI, LLM7)
     # caem para a chave de env ou chave global caso o usuário não tenha chave pessoal.
     if is_key_sentinel(api_key):
-        if provider_id == "zenmux" and user_id:
+        if not is_custom_bool and provider_id == "zenmux" and user_id:
             async with db.execute(
                 "SELECT role FROM users WHERE id = ?",
                 (user_id,),
@@ -93,10 +97,12 @@ async def get_provider(provider_id: str, db: aiosqlite.Connection, user_id: str 
                 role_row = await role_cur.fetchone()
             if role_row and role_row[0] == "admin":
                 api_key = resolve_env_api_key(provider_id, api_key)
-        elif provider_id in ("orcarouter", "bynara", "freetheai", "llm7", "inkstone"):
+        elif not is_custom_bool and provider_id in ("orcarouter", "bynara", "freetheai", "llm7", "inkstone"):
             api_key = resolve_env_api_key(provider_id, api_key)
             if not api_key and _global_key and not is_key_sentinel(_global_key):
                 api_key = _global_key.strip()
+        else:
+            api_key = ""
     elif not is_key_sentinel(api_key):
         api_key = (api_key or "").strip()
     else:

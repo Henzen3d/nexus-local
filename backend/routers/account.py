@@ -33,8 +33,12 @@ async def set_own_provider_key(
     acc_id = body.account_id.strip() if body.account_id and body.account_id.strip() else None
     db = await get_db()
     try:
-        async with db.execute("SELECT id FROM providers WHERE id = ?", (provider_id,)) as cur:
-            if not await cur.fetchone():
+        async with db.execute(
+            "SELECT id, owner_user_id FROM providers WHERE id = ?",
+            (provider_id,),
+        ) as cur:
+            prov_row = await cur.fetchone()
+            if not prov_row or (prov_row[1] and prov_row[1] != current_user["id"]):
                 raise HTTPException(status_code=404, detail="Provedor não encontrado.")
         await db.execute(
             """INSERT INTO user_api_keys (user_id, provider_id, api_key, account_id)

@@ -34,8 +34,17 @@ class ProviderUpdate(BaseModel):
     api_key: Optional[str] = None
     enabled: Optional[bool] = None
     base_url: Optional[str] = None
+    name: Optional[str] = None
     # Compartilhar chave de admin deste provedor com outros usuários
     share_admin_key: Optional[bool] = None
+
+
+class CustomProviderCreate(BaseModel):
+    name: str
+    base_url: str
+    api_key: str
+    is_free: bool = False
+    manual_model_id: Optional[str] = None
 
 
 class ModelToggle(BaseModel):

@@ -131,10 +131,29 @@ export const api = {
 
   // Admin
   getProviders: () => fetchJSON<Provider[]>('/admin/providers'),
+  createCustomProvider: (data: {
+    name: string
+    base_url: string
+    api_key: string
+    is_free?: boolean
+    manual_model_id?: string
+  }) =>
+    fetchJSON<{
+      ok: boolean
+      provider: Omit<Provider, 'models'> & { models_count: number }
+      sync_result?: { updated?: number; skipped?: number; errors?: string[] }
+      sync_warning?: string | null
+    }>('/admin/providers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteCustomProvider: (id: string) =>
+    fetchJSON<{ ok: boolean }>(`/admin/providers/${id}`, { method: 'DELETE' }),
   updateProvider: (id: string, data: {
     api_key?: string
     enabled?: boolean
     base_url?: string
+    name?: string
     share_admin_key?: boolean
     account_id?: string
   }) =>

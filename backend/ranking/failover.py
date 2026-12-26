@@ -172,7 +172,9 @@ async def _get_family_for_model(
         return None
 
     key_clause, _, join_keys = _usable_key_clause(user_id)
-    query_params = [user_id, user_id] + ([user_id] if user_id else []) + [family_id]
+    owner_clause = "(p.owner_user_id IS NULL OR p.owner_user_id = ?)" if user_id else "p.owner_user_id IS NULL"
+    owner_params = [user_id] if user_id else []
+    query_params = [user_id, user_id] + ([user_id] if user_id else []) + [family_id] + owner_params
 
     # Busca todos os membros da família cujo modelo e provedor estejam habilitados e utilizáveis
     members = []
@@ -187,6 +189,7 @@ async def _get_family_for_model(
             LEFT JOIN user_model_settings ums ON ums.model_id = m.id AND ums.user_id = ?
             {join_keys}
             WHERE mfm.family_id = ?
+              AND {owner_clause}
               AND COALESCE(ums.enabled, m.enabled) = 1
               AND COALESCE(ups.enabled, p.enabled) = 1
               AND {key_clause}
@@ -235,9 +238,9 @@ async def _get_family_for_model(
                     FROM models m
                     JOIN providers p ON p.id = m.provider_id
                     {join_keys}
-                    WHERE m.enabled = 1 AND p.enabled = 1 AND {key_clause}
+                    WHERE m.enabled = 1 AND p.enabled = 1 AND {owner_clause} AND {key_clause}
                     """,
-                    tuple([user_id] if user_id else [])
+                    tuple(([user_id] if user_id else []) + owner_params)
                 ) as cur:
                     active_db_models = await cur.fetchall()
                 active_by_canon = {canonical_model_id(mid): (mid, pid) for mid, pid in active_db_models}
@@ -285,7 +288,9 @@ async def _get_next_best_ranked_model(
     excluded_canonicals = {canonical_model_id(m) for m in all_excluded if m}
 
     key_clause, _, join_keys = _usable_key_clause(user_id)
-    query_params = [user_id, user_id] + ([user_id] if user_id else [])
+    owner_clause = "(p.owner_user_id IS NULL OR p.owner_user_id = ?)" if user_id else "p.owner_user_id IS NULL"
+    owner_params = [user_id] if user_id else []
+    query_params = [user_id, user_id] + ([user_id] if user_id else []) + owner_params
 
     # Query: modelos e provedores habilitados com registro de ranking, não esgotados, não excluídos
     try:
@@ -302,6 +307,7 @@ async def _get_next_best_ranked_model(
             WHERE COALESCE(ums.enabled, m.enabled) = 1
               AND COALESCE(ups.enabled, p.enabled) = 1
               AND (q.status IS NULL OR q.status = 'available')
+              AND {owner_clause}
               AND {key_clause}
             ORDER BY r.nexuslocal_score DESC
             """,
@@ -414,8 +420,9 @@ async def resolve_model_with_failover(
         LEFT JOIN user_model_settings ums ON ums.model_id = m.id AND ums.user_id = ?
         {join_keys}
         WHERE m.id = ?
+          AND (p.owner_user_id IS NULL OR p.owner_user_id = ?)
     """
-    check_params = [user_id, user_id] + ([user_id] if user_id else []) + [requested_model_id]
+    check_params = [user_id, user_id] + ([user_id] if user_id else []) + [requested_model_id, user_id or ""]
     try:
         async with db.execute(check_query, tuple(check_params)) as cur:
             model_row = await cur.fetchone()
