@@ -3,6 +3,10 @@ from decimal import Decimal, InvalidOperation
 import httpx
 from typing import List, Dict, Any, Optional
 
+from backend.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 def _has_image_modality(mods: Any) -> bool:
     """Detecta modalidade de imagem em strings ('image') ou dicts ({'type': 'image'})."""
     if not mods:
@@ -70,7 +74,9 @@ class ModelFetcher:
             headers = {"Authorization": f"Bearer {api_key}"}
             response = await client.get("https://api.groq.com/openai/v1/models", headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             raw_list = data.get("data", [])
             results = []
@@ -112,7 +118,9 @@ class ModelFetcher:
             }
             response = await client.get("https://openrouter.ai/api/v1/models", headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             raw_list = data.get("data", [])
             results = []
@@ -167,7 +175,9 @@ class ModelFetcher:
                 params=params
             )
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             results = []
             for m in data.get("models", []):
@@ -185,7 +195,9 @@ class ModelFetcher:
             headers = {"Authorization": f"Bearer {api_key}"}
             response = await client.get("https://api.cerebras.ai/v1/models", headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             results = []
             for m in data.get("data", []):
@@ -201,7 +213,9 @@ class ModelFetcher:
             headers = {"Authorization": f"Bearer {api_key}"}
             response = await client.get("https://api.sambanova.ai/v1/models", headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             results = []
             for m in data.get("data", []):
@@ -218,7 +232,9 @@ class ModelFetcher:
             url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search"
             response = await client.get(url, headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             results = []
             for m in data.get("result", []):
@@ -237,16 +253,29 @@ class ModelFetcher:
             return results
  
     @staticmethod
-    async def fetch_generic(base_url: str, api_key: str) -> List[Dict[str, Any]]:
+    async def fetch_generic(
+        base_url: str,
+        api_key: str,
+        *,
+        enforce_public_ip: bool = False,
+    ) -> List[Dict[str, Any]]:
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         if "openrouter" in base_url:
             headers["HTTP-Referer"] = "https://nexuslocal.app"
             headers["X-Title"] = "NexusLocal"
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        client_kwargs: Dict[str, Any] = {"timeout": 15.0}
+        if enforce_public_ip:
+            from backend.net_safety import PublicOnlyAsyncTransport
+
+            client_kwargs["follow_redirects"] = False
+            client_kwargs["transport"] = PublicOnlyAsyncTransport(allow_private_env=False)
+        async with httpx.AsyncClient(**client_kwargs) as client:
             url = f"{base_url.rstrip('/')}/models"
             response = await client.get(url, headers=headers)
             if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}: {response.text}")
+                snippet = (response.text or "")[:300].replace("\r", " ").replace("\n", " ")
+                logger.warning("[model_fetcher] fetch_generic HTTP %s em %s: %s", response.status_code, url, snippet)
+                raise Exception(f"HTTP {response.status_code} ao consultar catálogo /models do provedor.")
             data = response.json()
             results = []
             for m in data.get("data", []):

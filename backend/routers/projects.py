@@ -20,6 +20,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth import get_current_user, _decode_claims, _current_role
+from backend.attachments.signing import (
+    PROJECT_FILE_URL_TTL_SECONDS,
+    project_file_content_url,
+    verify_project_file_signature,
+)
 from backend.database import get_db
 from backend.projects.indexer import (
     schedule_file_index,
@@ -34,32 +39,62 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
 _INLINE_SAFE_MIME = {
-    "image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml",
-    "application/pdf", "text/plain", "text/csv", "text/markdown", "text/html",
-    "application/json", "application/javascript",
+    "image/png", "image/jpeg", "image/webp", "image/gif",
+    "application/pdf", "text/plain", "text/csv", "text/markdown",
 }
+
+_MAX_PROJECT_FILE_BYTES = 25 * 1024 * 1024
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int) -> bytes:
+    """Lê um UploadFile em chunks para evitar OOM antes de validar o limite."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Arquivo excede {max_bytes // (1024 * 1024)}MB.",
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 security_optional = HTTPBearer(auto_error=False)
 
-async def _get_user_with_token(
+async def _resolve_project_file_user(
+    project_id: str,
+    file_id: str,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security_optional),
-    token: Optional[str] = Query(default=None),
+    uid: Optional[str] = Query(default=None),
+    exp: Optional[str] = Query(default=None),
+    sig: Optional[str] = Query(default=None),
 ) -> dict:
-    raw_token = None
+    """Autentica acesso ao conteúdo de arquivo de projeto via Bearer JWT ou URL assinada HMAC.
+
+    Query ``?token=<JWT>`` não é mais aceita para evitar vazamento de JWT em logs/Referer.
+    """
     if credentials:
-        raw_token = credentials.credentials
-    elif token:
-        raw_token = token
-    if not raw_token:
-        raise HTTPException(status_code=401, detail="Token de autenticação não fornecido.")
-    user = _decode_claims(raw_token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Token inválido ou expirado.")
-    role = await _current_role(user["id"])
-    if role is None:
-        raise HTTPException(status_code=401, detail="Usuário não encontrado.")
-    user["role"] = role
-    return user
+        user = _decode_claims(credentials.credentials)
+        if not user:
+            raise HTTPException(status_code=401, detail="Token inválido ou expirado.")
+        role = await _current_role(user["id"])
+        if role is None:
+            raise HTTPException(status_code=401, detail="Usuário não encontrado.")
+        user["role"] = role
+        return user
+
+    if verify_project_file_signature(project_id, file_id, uid, exp, sig):
+        role = await _current_role(uid)
+        if role is None:
+            raise HTTPException(status_code=401, detail="Usuário não encontrado.")
+        return {"id": uid, "username": uid, "role": role}
+
+    raise HTTPException(status_code=401, detail="Autenticação ou assinatura inválida/expirada.")
 
 STORAGE_ROOT = Path(__file__).resolve().parent.parent / "storage" / "project_files"
 STORAGE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -808,6 +843,8 @@ async def list_project_files(
                 "extraction_status": ext_status,
                 "extraction_coverage": cov_obj,
                 "search_capability": search_cap,
+                "content_url": project_file_content_url(project_id, r[0], current_user["id"], download=False),
+                "download_url": project_file_content_url(project_id, r[0], current_user["id"], download=True),
                 "version_number": (r[18] if len(r) > 18 and r[18] else 1),
                 "active_version_id": r[13] if len(r) > 13 else None,
                 "extractor_version": r[14] if len(r) > 14 else None,
@@ -832,7 +869,7 @@ async def upload_project_file(
     db = await get_db()
     try:
         await _get_owned_project(db, project_id, current_user["id"])
-        contents = await file.read()
+        contents = await _read_upload_bounded(file, _MAX_PROJECT_FILE_BYTES)
         mime = file.content_type or "application/octet-stream"
         return await _ingest_project_file_bytes(
             db,
@@ -983,12 +1020,37 @@ async def reindex_all_files(
     return {"ok": ok == len(results), "total": len(results), "indexed": ok, "results": results}
 
 
+@router.post("/{project_id}/files/{file_id}/sign")
+async def sign_project_file(
+    project_id: str,
+    file_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Emite URLs assinadas temporárias (HMAC + expiração) para abrir/baixar arquivo de projeto."""
+    db = await get_db()
+    try:
+        await _get_owned_project(db, project_id, current_user["id"])
+        async with db.execute(
+            "SELECT id FROM project_files WHERE id = ? AND project_id = ?",
+            (file_id, project_id),
+        ) as cur:
+            if not await cur.fetchone():
+                raise HTTPException(status_code=404, detail="Arquivo não encontrado.")
+        return {
+            "url": project_file_content_url(project_id, file_id, current_user["id"], download=False),
+            "download_url": project_file_content_url(project_id, file_id, current_user["id"], download=True),
+            "expires_in": PROJECT_FILE_URL_TTL_SECONDS,
+        }
+    finally:
+        await db.close()
+
+
 @router.get("/{project_id}/files/{file_id}/content")
 async def get_project_file_content(
     project_id: str,
     file_id: str,
     download: bool = Query(default=False),
-    user: dict = Depends(_get_user_with_token),
+    user: dict = Depends(_resolve_project_file_user),
 ):
     """
     Serve raw file content for inline browser viewing (PDFs, images, text) or download.
@@ -1010,18 +1072,30 @@ async def get_project_file_content(
 
         fp = None
         if raw_path:
+            base = STORAGE_ROOT.resolve()
             p = Path(raw_path)
             if not p.is_absolute():
                 p = Path(__file__).resolve().parent.parent / raw_path
-            if p.exists() and p.is_file():
-                fp = p
+            try:
+                resolved = p.resolve(strict=True)
+                if base in resolved.parents and resolved.is_file():
+                    fp = resolved
+            except (FileNotFoundError, RuntimeError, OSError):
+                fp = None
 
         safe_name = quote(filename or "document")
         if fp:
             media_type = mime_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
             disposition = "attachment" if download else ("inline" if media_type in _INLINE_SAFE_MIME else "attachment")
+            csp = (
+                "default-src 'none'; object-src 'self'; frame-ancestors 'self'"
+                if media_type == "application/pdf"
+                else "default-src 'none'; sandbox"
+            )
             headers = {
+                "Cache-Control": "private, max-age=3600",
                 "Content-Disposition": f"{disposition}; filename*=UTF-8''{safe_name}",
+                "Content-Security-Policy": csp,
                 "X-Content-Type-Options": "nosniff",
                 "X-Nexus-Original-Available": "1",
             }
@@ -1144,6 +1218,8 @@ async def get_project_file_details(
             "version_number": (r[18] if len(r) > 18 and r[18] else 1),
             "active_version_id": r[13] if len(r) > 13 else None,
             "extractor_version": r[14] if len(r) > 14 else None,
+            "content_url": project_file_content_url(project_id, r[0], current_user["id"], download=False),
+            "download_url": project_file_content_url(project_id, r[0], current_user["id"], download=True),
             "versions": versions,
         }
     finally:

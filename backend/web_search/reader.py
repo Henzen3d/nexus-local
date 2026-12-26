@@ -291,6 +291,11 @@ async def is_safe_public_url(url: str) -> bool:
     return not any(_is_private_ip(a) for a in addrs)
 
 
+def _tls_verify_enabled() -> bool:
+    """Verificação TLS do leitor web (padrão ativo; desativar só em dev explícito)."""
+    return os.getenv("WEB_READ_TLS_VERIFY", "true").strip().lower() not in ("0", "false", "no", "off")
+
+
 async def fetch_page_content(url: str, timeout: float = 6.0, allowed_domains=None) -> dict | None:
     """Faz requisição HTTP assíncrona com timeout estrito e extrai o conteúdo.
 
@@ -301,12 +306,17 @@ async def fetch_page_content(url: str, timeout: float = 6.0, allowed_domains=Non
     via redirect) nunca recebe uma chamada.
     """
     try:
+        from backend.net_safety import PublicOnlyAsyncTransport
+
         current = url
         async with httpx.AsyncClient(
             headers=DESKTOP_HEADERS,
             follow_redirects=False,
             timeout=timeout,
-            verify=False,
+            transport=PublicOnlyAsyncTransport(
+                verify=_tls_verify_enabled(),
+                allow_private_env=True,
+            ),
         ) as client:
             for _hop in range(_MAX_REDIRECTS + 1):
                 if not _url_allowed_by_domain_filter(current, allowed_domains):

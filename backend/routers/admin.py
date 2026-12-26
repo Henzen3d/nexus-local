@@ -128,7 +128,11 @@ async def sync_provider_models(provider_id: str, db, custom_api_key: str = None,
             models_fetched = await ModelFetcher.fetch_ollama(base_url, api_key)
         else:
             # generic openai compat provider
-            models_fetched = await ModelFetcher.fetch_generic(base_url, api_key)
+            models_fetched = await ModelFetcher.fetch_generic(
+                base_url,
+                api_key,
+                enforce_public_ip=is_custom_bool,
+            )
     except Exception as e:
         error_msg = str(e)
 
@@ -948,8 +952,9 @@ async def toggle_all_provider_models(provider_id: str, body: ModelToggle, curren
         return {"ok": True}
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[admin] Erro interno ao processar solicitação")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a solicitação.")
     finally:
         await db.close()
 
@@ -981,8 +986,9 @@ async def sync_all_providers(current_user: dict = Depends(get_current_user)):
                 if result["errors"]:
                     failed_providers.append(pid)
         return {"ok": not failed_providers, "failed_providers": failed_providers}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[admin] Erro interno ao processar solicitação")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a solicitação.")
     finally:
         await db.close()
 
@@ -1003,8 +1009,9 @@ async def sync_provider(provider_id: str, current_user: dict = Depends(get_curre
         result = await sync_provider_models(provider_id, db, custom_api_key=api_key)
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[admin] Erro interno ao processar solicitação")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a solicitação.")
     finally:
         await db.close()
     if result["errors"]:
@@ -1029,8 +1036,9 @@ async def sync_models_endpoint(provider_id: str, current_user: dict = Depends(ge
         return res
     except HTTPException:
         raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[admin] Erro interno ao processar solicitação")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a solicitação.")
     finally:
         await db.close()
 
@@ -1083,8 +1091,9 @@ async def trigger_free_registry_sync(current_user: dict = Depends(require_admin)
     try:
         res = await sync_free_registry(db)
         return res
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except Exception:
+        logger.exception("[admin] Erro interno ao processar solicitação")
+        raise HTTPException(status_code=500, detail="Erro interno ao processar a solicitação.")
     finally:
         await db.close()
 

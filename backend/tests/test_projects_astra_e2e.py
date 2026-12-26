@@ -606,7 +606,7 @@ async def test_file_states_lightweight_list_duplicate_revision_same_size_and_rec
     from backend.main import app
     from backend.auth import get_current_user
     app.dependency_overrides[get_current_user] = lambda: _auth_override(uid, "dan")
-    app.dependency_overrides[proj_router._get_user_with_token] = lambda: _auth_override(uid, "dan")
+    app.dependency_overrides[proj_router._resolve_project_file_user] = lambda: _auth_override(uid, "dan")
     try:
         with TestClient(app) as client:
             v1_bytes = b"Preco do produto Alpha: 150 reais."

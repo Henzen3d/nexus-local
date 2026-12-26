@@ -638,14 +638,13 @@ export const api = {
     fetchJSON<{ ok: boolean; retried: number }>(`/projects/${projectId}/files/retry-failed`, { method: 'POST' }),
   deleteProjectFile: (projectId: string, fileId: string) =>
     fetchJSON<{ ok: boolean }>(`/projects/${projectId}/files/${fileId}`, { method: 'DELETE' }),
-  getProjectFileContentUrl: (projectId: string, fileId: string, download = false) => {
-    const token = typeof window !== 'undefined' ? localStorage.getItem('nexuslocal_token') : null
-    const params = new URLSearchParams()
-    if (token) params.set('token', token)
-    if (download) params.set('download', '1')
-    const qs = params.toString()
-    return `/api/projects/${projectId}/files/${fileId}/content${qs ? `?${qs}` : ''}`
-  },
+  signProjectFileUrl: (projectId: string, fileId: string) =>
+    fetchJSON<{ url: string; download_url: string; expires_in: number }>(
+      `/projects/${projectId}/files/${fileId}/sign`,
+      { method: 'POST' }
+    ),
+  getProjectFileContentUrl: (projectId: string, fileId: string, download = false) =>
+    `/api/projects/${projectId}/files/${fileId}/content${download ? '?download=1' : ''}`,
   getProjectFileDetails: (projectId: string, fileId: string) =>
     fetchJSON<import('../types').ProjectFile>(`/projects/${projectId}/files/${fileId}/details`),
   getSupportedProjectFormats: () =>

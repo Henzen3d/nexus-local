@@ -69,6 +69,8 @@ services:
     command: tunnel run
     environment:
       - TUNNEL_TOKEN=${CLOUDFLARE_TOKEN}
+  # SEC-10 (trust boundary): CDP na porta 9222 não possui autenticação.
+  # NUNCA publique a porta 9222 no host e mantenha nexus_net restrita ao NexusLocal.
   computer:
     image: zenika/alpine-chrome:with-playwright
     container_name: nexus_computer

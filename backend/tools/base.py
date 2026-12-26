@@ -11,10 +11,15 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional, Union
+from urllib.parse import urljoin
 
 import httpx
 
 from backend.logging_config import get_logger
+from backend.net_safety import PublicOnlyAsyncTransport, SSRFBlockedError
+from backend.web_search.reader import is_safe_public_url
+
+_MAX_TOOL_REDIRECTS = 4
 
 logger = get_logger(__name__)
 
@@ -103,6 +108,71 @@ class ToolProvider(ABC):
         digest = hashlib.sha256(f"{key_prefix}:{sorted_params}".encode("utf-8")).hexdigest()
         return f"{self.family}:{self.provider_id}:{digest}"
 
+    async def _request_with_safe_redirects(
+        self,
+        method: str,
+        url: str,
+        *,
+        params: Optional[dict] = None,
+        json_data: Any = None,
+        data: Any = None,
+        content: Any = None,
+        headers: Optional[dict] = None,
+        timeout: Optional[float] = None,
+    ) -> httpx.Response:
+        """Executa GET/POST com IP pinning e revalidação anti-SSRF a cada redirect."""
+        t_out = timeout or self.timeout
+        req_headers = {"User-Agent": "NexusLocal-Tools/1.0"}
+        if headers:
+            req_headers.update(headers)
+
+        current_method = method.upper()
+        current_url = url
+        current_params = params
+        current_json = json_data
+        current_data = data
+        current_content = content
+
+        async with httpx.AsyncClient(
+            timeout=t_out,
+            follow_redirects=False,
+            transport=PublicOnlyAsyncTransport(allow_private_env=True),
+        ) as client:
+            for hop in range(_MAX_TOOL_REDIRECTS + 1):
+                if not await is_safe_public_url(current_url):
+                    raise SSRFBlockedError(f"URL bloqueada por política anti-SSRF: {current_url}")
+
+                if current_method == "GET":
+                    resp = await client.get(current_url, params=current_params, headers=req_headers)
+                else:
+                    resp = await client.post(
+                        current_url,
+                        json=current_json,
+                        data=current_data,
+                        content=current_content,
+                        params=current_params,
+                        headers=req_headers,
+                    )
+
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location or hop >= _MAX_TOOL_REDIRECTS:
+                        return resp
+                    current_url = urljoin(current_url, location)
+                    current_params = None
+                    if resp.status_code in (301, 302, 303) and current_method == "POST":
+                        current_method = "GET"
+                        current_json = None
+                        current_data = None
+                        current_content = None
+                    continue
+
+                if resp.status_code == 429:
+                    logger.warning("[Tool:%s:%s] Rate limit (HTTP 429) em %s", self.family, self.provider_id, current_url)
+                return resp
+
+        raise SSRFBlockedError(f"Excesso de redirecionamentos em {url}")
+
     async def _http_get(
         self,
         url: str,
@@ -110,17 +180,14 @@ class ToolProvider(ABC):
         headers: Optional[dict] = None,
         timeout: Optional[float] = None,
     ) -> httpx.Response:
-        """Helper HTTP GET assíncrono com tratamento de timeout e 429."""
-        t_out = timeout or self.timeout
-        req_headers = {"User-Agent": "NexusLocal-Tools/1.0"}
-        if headers:
-            req_headers.update(headers)
-
-        async with httpx.AsyncClient(timeout=t_out, follow_redirects=True) as client:
-            resp = await client.get(url, params=params, headers=req_headers)
-            if resp.status_code == 429:
-                logger.warning("[Tool:%s:%s] Rate limit (HTTP 429) em %s", self.family, self.provider_id, url)
-            return resp
+        """Helper HTTP GET assíncrono com tratamento de timeout, anti-SSRF e 429."""
+        return await self._request_with_safe_redirects(
+            "GET",
+            url,
+            params=params,
+            headers=headers,
+            timeout=timeout,
+        )
 
     async def _http_post(
         self,
@@ -132,14 +199,14 @@ class ToolProvider(ABC):
         headers: Optional[dict] = None,
         timeout: Optional[float] = None,
     ) -> httpx.Response:
-        """Helper HTTP POST assíncrono com tratamento de timeout e 429."""
-        t_out = timeout or self.timeout
-        req_headers = {"User-Agent": "NexusLocal-Tools/1.0"}
-        if headers:
-            req_headers.update(headers)
-
-        async with httpx.AsyncClient(timeout=t_out, follow_redirects=True) as client:
-            resp = await client.post(url, json=json_data, data=data, content=content, params=params, headers=req_headers)
-            if resp.status_code == 429:
-                logger.warning("[Tool:%s:%s] Rate limit (HTTP 429) em %s", self.family, self.provider_id, url)
-            return resp
+        """Helper HTTP POST assíncrono com tratamento de timeout, anti-SSRF e 429."""
+        return await self._request_with_safe_redirects(
+            "POST",
+            url,
+            params=params,
+            json_data=json_data,
+            data=data,
+            content=content,
+            headers=headers,
+            timeout=timeout,
+        )

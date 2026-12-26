@@ -1,7 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pathlib import Path
 import asyncio
+import os
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -39,7 +41,24 @@ from backend.routers.logs import router as logs_router
 from backend.routers.tools import router as tools_router
 from backend.ws_origin import allowed_origins_from_env
 
+_INTERNAL_TRUSTED_HOSTS = ("localhost", "127.0.0.1", "backend", "nexus_backend", "testserver")
+
+
+def _allowed_hosts_from_env() -> list[str]:
+    """Hosts aceitos pelo TrustedHostMiddleware; inclui hosts internos quando configurado."""
+    raw = os.getenv("NEXUS_ALLOWED_HOSTS", "")
+    configured = [h.strip().lower() for h in raw.split(",") if h.strip()]
+    if not configured:
+        return ["*"]
+    seen: list[str] = []
+    for h in (*configured, *_INTERNAL_TRUSTED_HOSTS):
+        if h not in seen:
+            seen.append(h)
+    return seen
+
+
 app = FastAPI(title="NexusLocal", version="1.0.0")
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts_from_env())
 
 # Diretório de anexos. NÃO é mais montado como StaticFiles público: os arquivos
 # são servidos por GET /attachments/{path} com URL assinada (routers/attachments.py).
@@ -53,8 +72,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
 )
 
 app.include_router(auth_router)

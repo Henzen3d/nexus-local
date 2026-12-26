@@ -878,7 +878,7 @@ async def dream_preview(body: DreamRunIn = DreamRunIn(), user: dict = Depends(ge
         raise HTTPException(status_code=502, detail=f"Erro na chamada do modelo de IA: {e}")
     except Exception as e:
         logger.error("[Dream Preview] erro inesperado:", exc_info=e)
-        raise HTTPException(status_code=500, detail=f"Erro na simulação: {e}")
+        raise HTTPException(status_code=500, detail="Erro interno na simulação.")
 
 
 @router.post("/dream-run-now")

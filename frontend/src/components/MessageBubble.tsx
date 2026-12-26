@@ -421,14 +421,19 @@ function ProjectSourcesAccordion({
                       </button>
                     )}
                     {!isChat && item.file_id && activeProjectId && !item.revision_removed && (
-                      <a
+                      <button
+                        type="button"
                         className="memory-used-link"
-                        href={api.getProjectFileContentUrl(activeProjectId, item.file_id)}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        onClick={() => {
+                          void api.signProjectFileUrl(activeProjectId, item.file_id!)
+                            .then((res) => {
+                              window.open(res.url, '_blank', 'noopener,noreferrer')
+                            })
+                            .catch(() => {})
+                        }}
                       >
                         {t('projects.openFileSource', { defaultValue: 'Abrir arquivo' })}
-                      </a>
+                      </button>
                     )}
                   </div>
                   {item.snippet && (

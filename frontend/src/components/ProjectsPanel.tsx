@@ -1659,16 +1659,16 @@ function ProjectDetailPage({
                   )}
                 </div>
 
-                {originalOk && activeFile.filename.toLowerCase().endsWith('.pdf') ? (
+                {originalOk && activeFile.filename.toLowerCase().endsWith('.pdf') && activeFile.content_url ? (
                   <iframe
                     className="claude-file-pdf-frame"
-                    src={api.getProjectFileContentUrl(projectId, activeFile.id)}
+                    src={activeFile.content_url}
                     title={activeFile.filename}
                   />
-                ) : originalOk && /\.(png|jpe?g|webp|gif|svg)$/i.test(activeFile.filename) ? (
+                ) : originalOk && /\.(png|jpe?g|webp|gif|svg)$/i.test(activeFile.filename) && activeFile.content_url ? (
                   <img
                     className="claude-file-img-preview"
-                    src={api.getProjectFileContentUrl(projectId, activeFile.id)}
+                    src={activeFile.content_url}
                     alt={activeFile.filename}
                   />
                 ) : null}
@@ -1753,27 +1753,31 @@ function ProjectDetailPage({
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 {originalOk ? (
                   <>
-                    <a
-                      href={api.getProjectFileContentUrl(projectId, activeFile.id)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="claude-btn-ghost sm"
-                      style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    >
-                      <ExternalLink size={14} /> {t('projects.openInNewTab', { defaultValue: 'Abrir original' })}
-                    </a>
-                    <a
-                      href={api.getProjectFileContentUrl(projectId, activeFile.id, true)}
-                      download={activeFile.filename}
-                      className="claude-btn-ghost sm"
-                      style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                    >
-                      <Download size={14} /> {t('common.download', { defaultValue: 'Baixar' })}
-                    </a>
+                    {activeFile.content_url && (
+                      <a
+                        href={activeFile.content_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="claude-btn-ghost sm"
+                        style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <ExternalLink size={14} /> {t('projects.openInNewTab', { defaultValue: 'Abrir original' })}
+                      </a>
+                    )}
+                    {activeFile.download_url && (
+                      <a
+                        href={activeFile.download_url}
+                        download={activeFile.filename}
+                        className="claude-btn-ghost sm"
+                        style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <Download size={14} /> {t('common.download', { defaultValue: 'Baixar' })}
+                      </a>
+                    )}
                   </>
-                ) : fileContentText ? (
+                ) : fileContentText && activeFile.download_url ? (
                   <a
-                    href={api.getProjectFileContentUrl(projectId, activeFile.id, true)}
+                    href={activeFile.download_url}
                     download={`${activeFile.filename}.txt`}
                     className="claude-btn-ghost sm"
                     style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px' }}

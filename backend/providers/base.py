@@ -19,6 +19,8 @@ logger = get_logger(__name__)
 # Um cliente único por event loop reaproveita conexões keep-alive entre turnos.
 _shared_client: Optional[httpx.AsyncClient] = None
 _shared_client_loop: Optional[asyncio.AbstractEventLoop] = None
+_public_client: Optional[httpx.AsyncClient] = None
+_public_client_loop: Optional[asyncio.AbstractEventLoop] = None
 
 
 def get_http_client() -> httpx.AsyncClient:
@@ -35,24 +37,43 @@ def get_http_client() -> httpx.AsyncClient:
     return _shared_client
 
 
+def get_public_http_client() -> httpx.AsyncClient:
+    """Cliente httpx com IP pinning anti-SSRF para provedores privados/customizados."""
+    global _public_client, _public_client_loop
+    loop = asyncio.get_running_loop()
+    if _public_client is None or _public_client.is_closed or _public_client_loop is not loop:
+        from backend.net_safety import PublicOnlyAsyncTransport
+
+        limits = httpx.Limits(max_connections=64, max_keepalive_connections=20, keepalive_expiry=60.0)
+        _public_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=15.0, read=120.0, write=30.0, pool=15.0),
+            follow_redirects=False,
+            transport=PublicOnlyAsyncTransport(allow_private_env=False, limits=limits),
+        )
+        _public_client_loop = loop
+    return _public_client
+
+
 async def close_http_client() -> None:
-    global _shared_client
-    if _shared_client is not None and not _shared_client.is_closed:
-        try:
-            await _shared_client.aclose()
-        except Exception:
-            pass
+    global _shared_client, _public_client
+    for client in (_shared_client, _public_client):
+        if client is not None and not client.is_closed:
+            try:
+                await client.aclose()
+            except Exception:
+                pass
     _shared_client = None
+    _public_client = None
 
 
 @asynccontextmanager
-async def _pooled_client(timeout: float = 120.0):
+async def _pooled_client(timeout: float = 120.0, *, enforce_public_ip: bool = False):
     """Drop-in para ``async with httpx.AsyncClient(timeout=...)`` que NÃO fecha o pool.
 
     O ``timeout`` é mantido na assinatura por compatibilidade; o pool usa
     read=120s (o maior valor usado), suficiente para streaming de respostas longas.
     """
-    yield get_http_client()
+    yield get_public_http_client() if enforce_public_ip else get_http_client()
 
 
 class RateLimitError(Exception):
@@ -121,9 +142,10 @@ class ProviderHTTPError(RuntimeError):
 class BaseProvider(ABC):
     supports_response_format: bool = False
 
-    def __init__(self, api_key: str, base_url: str):
+    def __init__(self, api_key: str, base_url: str, *, enforce_public_ip: bool = False):
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+        self.enforce_public_ip = enforce_public_ip
 
     @abstractmethod
     async def stream_chat(
@@ -198,7 +220,7 @@ class OpenAICompatProvider(BaseProvider):
                 base_payload=payload,
             )
 
-        async with _pooled_client(timeout=120.0) as client:
+        async with _pooled_client(timeout=120.0, enforce_public_ip=self.enforce_public_ip) as client:
             async with client.stream(
                 "POST",
                 f"{self.base_url}/chat/completions",
@@ -482,7 +504,7 @@ class CloudflareProvider(BaseProvider):
 
         url = self._run_url(model)
 
-        async with _pooled_client(timeout=120.0) as client:
+        async with _pooled_client(timeout=120.0, enforce_public_ip=self.enforce_public_ip) as client:
             async with client.stream(
                 "POST",
                 url,
@@ -658,7 +680,7 @@ class GeminiProvider(BaseProvider):
                     }
 
                     # Call streamGenerateContent
-                    async with _pooled_client(timeout=120.0) as client:
+                    async with _pooled_client(timeout=120.0, enforce_public_ip=self.enforce_public_ip) as client:
                         async with client.stream(
                             "POST",
                             f"https://generativelanguage.googleapis.com/v1beta/{model_name}:streamGenerateContent?alt=sse",
@@ -760,7 +782,7 @@ class GeminiProvider(BaseProvider):
                     # Chave no header (x-goog-api-key) em vez da query string: não aparece em logs/URLs.
                     native_headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
                 
-                async with _pooled_client(timeout=120.0) as client:
+                async with _pooled_client(timeout=120.0, enforce_public_ip=self.enforce_public_ip) as client:
                     async with client.stream(
                         "POST",
                         native_url,

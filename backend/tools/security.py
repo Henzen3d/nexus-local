@@ -97,15 +97,31 @@ def sanitize_svg(svg_content: str) -> str:
         return ""
 
     content = svg_content
-    # Remove tags script
-    content = re.sub(r"<\s*script[^>]*>.*?<\s*/\s*script\s*>", "", content, flags=re.IGNORECASE | re.DOTALL)
-    # Remove foreignObject (vetor comum de XSS dentro de SVG)
-    content = re.sub(r"<\s*foreignObject[^>]*>.*?<\s*/\s*foreignObject\s*>", "", content, flags=re.IGNORECASE | re.DOTALL)
-    # Remove event handlers
-    content = re.sub(r"\bon\w+\s*=\s*['\"][^'\"]*['\"]", "", content, flags=re.IGNORECASE)
-    # Remove javascript: e data: urls maliciosas
-    content = re.sub(r"(href|xlink:href)\s*=\s*['\"]javascript:[^'\"]*['\"]", "", content, flags=re.IGNORECASE)
-    content = re.sub(r"(href|xlink:href)\s*=\s*['\"]data:text/html[^'\"]*['\"]", "", content, flags=re.IGNORECASE)
+    # Remove tags potencialmente ativas ou de embutimento/estilo
+    for tag in ("script", "foreignObject", "style", "iframe", "object", "embed"):
+        content = re.sub(
+            rf"<\s*{tag}\b[^>]*>.*?<\s*/\s*{tag}\s*>",
+            "",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        content = re.sub(
+            rf"<\s*{tag}\b[^>]*/?\s*>",
+            "",
+            content,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+    # Remove animações SMIL que podem alterar atributos (ex.: href) dinamicamente
+    content = re.sub(r"<\s*(?:animate|animateTransform|animateMotion|set)\b[^>]*/?\s*>", "", content, flags=re.IGNORECASE | re.DOTALL)
+    # Remove event handlers (com aspas simples/duplas ou sem aspas)
+    content = re.sub(r"\s+on\w+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", "", content, flags=re.IGNORECASE)
+    # Remove javascript: e data:text/html em href/xlink:href (com ou sem aspas/espaços)
+    content = re.sub(
+        r"\s+(?:xlink:)?href\s*=\s*(?:\"[\s\x00-\x1f]*(?:javascript|data\s*:\s*text/html)[^\"]*\"|'[\s\x00-\x1f]*(?:javascript|data\s*:\s*text/html)[^']*'|[\s\x00-\x1f]*(?:javascript|data\s*:\s*text/html)[^\s>]*)",
+        "",
+        content,
+        flags=re.IGNORECASE,
+    )
 
     return content.strip()
 

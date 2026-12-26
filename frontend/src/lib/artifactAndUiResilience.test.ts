@@ -55,3 +55,21 @@ test('FollowUpCard e OptionsCard possuem proteção ativa contra duplo-clique', 
   )
   assert.ok(optionsSource.includes('setSubmitted(true)'))
 })
+
+test('ArtifactPanel isola diagramas SVG via img data URI e endurece sandboxes JSX/JS', () => {
+  const panelSource = readFileSync(
+    new URL('../components/ArtifactPanel.tsx', import.meta.url),
+    'utf8'
+  )
+
+  // Diagrama SVG não usa dangerouslySetInnerHTML
+  assert.ok(!panelSource.includes('dangerouslySetInnerHTML={{ __html: renderedSvg }}'))
+  assert.ok(panelSource.includes('data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderedSvg)}'))
+
+  // buildJsxSandbox escapa </script e define CSP
+  assert.ok(panelSource.includes("code.replace(/<\\/script/gi, '<\\\\/script')"))
+  assert.ok(panelSource.includes('http-equiv="Content-Security-Policy"'))
+
+  // buildJsSandbox escapa </script case-insensitive
+  assert.ok(panelSource.includes(".replace(/<\\/script/gi, '<\\\\/script')"))
+})

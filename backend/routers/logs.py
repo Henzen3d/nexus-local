@@ -5,6 +5,7 @@ Suporta agregação de eventos por cabeçalho, parsing de timestamp e
 isolamento seguro de tracebacks multilinhas.
 """
 
+from collections import deque
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any, List, Optional
 import os
@@ -51,6 +52,11 @@ def parse_log_timestamp(ts_str: str) -> Optional[datetime]:
         return None
 
 
+_MAX_TAIL_LINES = 5000
+_MAX_ERROR_HOURS = 720
+_MAX_ERROR_LIMIT = 500
+
+
 @router.get("/tail")
 async def get_log_tail(
     lines: int = 100,
@@ -58,15 +64,14 @@ async def get_log_tail(
     current_user: dict = Depends(require_admin),
 ):
     """Retorna as últimas N linhas do log da aplicação."""
+    lines = max(1, min(int(lines), _MAX_TAIL_LINES))
     log_path = get_configured_log_file()
     if not log_path.exists():
         return {"lines": [], "total_lines": 0, "file_exists": False}
 
     try:
-        with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
-            all_lines = f.readlines()
-
-        total = len(all_lines)
+        total = 0
+        tail_buf: deque[str] = deque(maxlen=lines)
 
         if level != "ALL":
             lvl_upper = level.upper()
@@ -75,27 +80,31 @@ async def get_log_tail(
                 else ("WARNING", "WARN") if lvl_upper in ("WARNING", "WARN")
                 else (lvl_upper,)
             )
-            filtered_lines: List[str] = []
             include_current = False
-            for line in all_lines:
-                m = _LOG_HEADER_RE.match(line)
-                if m:
-                    ev_lvl = m.group(2).upper()
-                    include_current = (ev_lvl in target_levels)
-                if include_current:
-                    filtered_lines.append(line)
-            tail = filtered_lines[-lines:] if lines > 0 else filtered_lines
+            with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    total += 1
+                    m = _LOG_HEADER_RE.match(line)
+                    if m:
+                        ev_lvl = m.group(2).upper()
+                        include_current = (ev_lvl in target_levels)
+                    if include_current:
+                        tail_buf.append(line.rstrip('\r\n'))
         else:
-            tail = all_lines[-lines:] if lines > 0 else all_lines
+            with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
+                for line in f:
+                    total += 1
+                    tail_buf.append(line.rstrip('\r\n'))
 
         return {
-            "lines": [l.rstrip('\r\n') for l in tail],
+            "lines": list(tail_buf),
             "total_lines": total,
             "file_exists": True,
             "last_updated": datetime.now().isoformat()
         }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro ao ler logs: {e}")
+    except Exception:
+        logger.exception("[logs] Falha ao ler tail de logs")
+        raise HTTPException(status_code=500, detail="Erro interno ao ler logs.")
 
 
 @router.get("/errors")
@@ -105,6 +114,8 @@ async def get_recent_errors(
     current_user: dict = Depends(require_admin),
 ):
     """Retorna erros e warnings das últimas N horas com parsing real de timestamp."""
+    hours = max(1, min(int(hours), _MAX_ERROR_HOURS))
+    limit = max(1, min(int(limit), _MAX_ERROR_LIMIT))
     log_path = get_configured_log_file()
     if not log_path.exists():
         return {"errors": [], "count": 0}
@@ -148,8 +159,9 @@ async def get_recent_errors(
                     break
 
         return {"errors": errors, "count": len(errors)}
-    except Exception as e:
-        return {"errors": [], "count": 0, "error": str(e)}
+    except Exception:
+        logger.exception("[logs] Falha ao consultar erros recentes")
+        return {"errors": [], "count": 0, "error": "Erro interno ao ler logs."}
 
 
 @router.get("/stats")
@@ -202,7 +214,8 @@ async def get_log_stats(current_user: dict = Depends(require_admin)):
             "info": info_count,
             "debug": debug_count,
         }
-    except Exception as e:
+    except Exception:
+        logger.exception("[logs] Falha ao calcular estatísticas de logs")
         return {
             "total": 0,
             "total_events": 0,
@@ -211,5 +224,5 @@ async def get_log_stats(current_user: dict = Depends(require_admin)):
             "warning": 0,
             "info": 0,
             "debug": 0,
-            "error_detail": str(e),
+            "error_detail": "Erro interno ao ler logs.",
         }

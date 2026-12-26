@@ -4,6 +4,9 @@ from typing import Optional
 from backend.database import get_db, check_and_deactivate_model
 from backend.providers.registry import get_provider, get_model_name
 from backend.auth import get_current_user, require_admin
+from backend.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/enhancer", tags=["enhancer"])
 
@@ -140,8 +143,9 @@ async def process_prompt(body: EnhancerProcessIn, current_user: dict = Depends(g
                 full_response += str(token)
         except Exception as e:
             error_msg = str(e)
+            logger.warning("[enhancer] Falha ao chamar modelo %s: %s", model_id, error_msg)
             await check_and_deactivate_model(model_id, error_msg, db)
-            raise HTTPException(status_code=502, detail=f"Erro ao chamar o modelo: {error_msg}")
+            raise HTTPException(status_code=502, detail="Erro ao chamar o modelo do melhorador.")
 
         if not full_response.strip():
             raise HTTPException(status_code=502, detail="Resposta vazia do modelo.")

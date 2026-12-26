@@ -15,8 +15,40 @@ Uso típico::
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import os
 import time
 from collections import deque
+
+_DEFAULT_TRUSTED_PROXY_CIDRS = "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+
+
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    raw = os.getenv("TRUSTED_PROXY_CIDRS", _DEFAULT_TRUSTED_PROXY_CIDRS)
+    nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in raw.split(","):
+        cidr = part.strip()
+        if not cidr:
+            continue
+        try:
+            nets.append(ipaddress.ip_network(cidr, strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _is_trusted_proxy(peer_host: str | None) -> bool:
+    if not peer_host:
+        return False
+    if peer_host == "testclient":
+        return True
+    try:
+        ip = ipaddress.ip_address(peer_host.strip().strip("[]"))
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in _trusted_proxy_networks())
 
 
 class SlidingWindowLimiter:
@@ -59,12 +91,14 @@ class SlidingWindowLimiter:
 
 
 def client_ip(request) -> str:
-    """IP do cliente considerando o proxy Nginx/Cloudflare.
+    """IP do cliente considerando proxy Nginx/Cloudflare apenas se o peer for confiável.
 
-    ``CF-Connecting-IP`` é definido pelo Cloudflare e ``X-Forwarded-For`` pelo
-    Nginx (``proxy_set_header``). Como o backend só é alcançável pela rede
-    Docker interna, confiar nesses headers é aceitável aqui.
+    Evita spoof de ``CF-Connecting-IP`` / ``X-Forwarded-For`` caso o backend
+    seja alcançado por um peer fora de ``TRUSTED_PROXY_CIDRS``.
     """
+    peer = request.client.host if request.client else None
+    if not _is_trusted_proxy(peer):
+        return peer or "unknown"
     headers = request.headers
     cf = headers.get("cf-connecting-ip")
     if cf:
@@ -75,4 +109,4 @@ def client_ip(request) -> str:
     real = headers.get("x-real-ip")
     if real:
         return real.strip()
-    return request.client.host if request.client else "unknown"
+    return peer or "unknown"

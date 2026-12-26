@@ -100,6 +100,24 @@ logger = get_logger(__name__)
 
 router = APIRouter()
 
+MAX_WS_RAW_BYTES = 256_000
+MAX_MESSAGE_CHARS = 64_000
+MAX_TURN_TOKENS = 32_000
+
+
+def clamp_max_tokens(raw_val: Any, *, voice_mode: bool = False) -> Optional[int]:
+    """Valida e limita max_tokens do envelope WS contra valores inválidos ou abusivos."""
+    default = 220 if voice_mode else None
+    if raw_val is None or raw_val == "" or isinstance(raw_val, bool):
+        return default
+    try:
+        parsed = int(raw_val)
+    except (TypeError, ValueError):
+        return default
+    if parsed <= 0:
+        return default
+    return min(MAX_TURN_TOKENS, parsed)
+
 _user_sockets: dict[str, set[WebSocket]] = {}
 _active_chat_requests: set[tuple[str, str]] = set()
 _stop_requested_turns: set[tuple[str, str]] = set()
@@ -216,6 +234,12 @@ async def websocket_chat(ws: WebSocket):
 
         while True:
             raw = await ws.receive_text()
+            if len(raw.encode("utf-8")) > MAX_WS_RAW_BYTES:
+                await ws.send_json({
+                    "type": "error",
+                    "message": f"Envelope WebSocket excede o limite de {MAX_WS_RAW_BYTES} bytes.",
+                })
+                continue
             try:
                 req = json.loads(raw)
             except json.JSONDecodeError:
@@ -282,6 +306,14 @@ async def websocket_chat(ws: WebSocket):
             conversation_id = req.get("conversation_id")
             raw_msg = req.get("message")
             user_message = (raw_msg if isinstance(raw_msg, str) else str(raw_msg or "")).strip()
+            if len(user_message) > MAX_MESSAGE_CHARS:
+                turn_id = parse_turn_id(req.get("turn_id"))
+                message = f"Mensagem excede o limite de {MAX_MESSAGE_CHARS} caracteres."
+                await ws.send_json({"type": "error", "message": message, **({"turn_id": turn_id} if turn_id else {})})
+                await ws.send_json(build_stream_end_failure(
+                    reason="invalid_request", turn_id=turn_id, message=message,
+                ))
+                continue
             model_id = req.get("model_id")
             provider_id = req.get("provider_id")
             bypass_cache = bool(req.get("bypass_cache", False))
@@ -1498,8 +1530,7 @@ async def _run_turn(
         # "effort_dropped" a cada turno em modelos sem controle de esforço).
         reasoning_effort = auto_route_decision.reasoning_effort
 
-    req_max_tokens = req.get("max_tokens")
-    effective_max_tokens = int(req_max_tokens) if req_max_tokens else (220 if voice_mode else None)
+    effective_max_tokens = clamp_max_tokens(req.get("max_tokens"), voice_mode=voice_mode)
 
     # Modelo solicitado (pós auto-rota, pré-failover) — referência para o
     # stream_end identificar se a resposta veio de outro modelo (failover).

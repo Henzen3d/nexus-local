@@ -44,8 +44,7 @@ COPY web_search/ ./backend/web_search/
 EXPOSE 8000
 
 # Comando para rodar o FastAPI em modo produção.
-# --forwarded-allow-ips="*": sem isso o uvicorn só confia em X-Forwarded-* vindos
-# de 127.0.0.1 e, como o nginx fala com o backend pela rede Docker, o IP real e o
-# esquema (https) eram ignorados. É seguro porque a porta 8000 NÃO é publicada no
-# host — o único caminho até o backend é o proxy nginx dentro da rede nexus_net.
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]
+# Exec mantém uvicorn como PID 1 para receber SIGTERM corretamente.
+# FORWARDED_ALLOW_IPS limita quais proxies podem definir X-Forwarded-*.
+# Troca para USER não-root (1000:1000) requer chown prévio de logs/storage e ajuste de FASTEMBED_CACHE_PATH.
+CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=\"${FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16}\""]

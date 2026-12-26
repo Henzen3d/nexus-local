@@ -61,10 +61,11 @@ function buildJsxSandbox(rawCode: string, title: string): string {
     code += `\n\n// Auto-mounted by NexusLocal\ntry {\n  ReactDOM.createRoot(document.getElementById('root')).render(\n    React.createElement(${entry})\n  );\n} catch (__err) {\n  document.getElementById('root').innerHTML =\n    '<div style="padding:16px;color:#dc2626;font-family:monospace;font-size:13px;white-space:pre-wrap;border-left:4px solid #ef4444;background:#fef2f2;margin:16px;border-radius:4px">\\u26a0\\ufe0f Render Error\\n\\n' + __err.message + '</div>';\n}`
   }
 
-  // 4. Escape do título para inserção segura no HTML
+  // 4. Escape do título para inserção segura no HTML e do código contra breakout de </script>
   const safeTitle = title.replace(/[<>&"]/g, (c) =>
     ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[c] ?? c)
   )
+  const safeCode = code.replace(/<\/script/gi, '<\\/script')
 
   // 5. Monta o documento HTML completo
   return `<!DOCTYPE html>
@@ -72,6 +73,7 @@ function buildJsxSandbox(rawCode: string, title: string): string {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://unpkg.com; style-src 'unsafe-inline'; img-src data: blob: https:; font-src data: https:;">
   <title>${safeTitle}</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
@@ -103,7 +105,7 @@ function buildJsxSandbox(rawCode: string, title: string): string {
 
   <!-- Componente do usuário: transpilado in-browser pelo Babel -->
   <script type="text/babel" data-presets="react,typescript">
-${code}
+${safeCode}
   <\/script>
 </body>
 </html>`
@@ -114,7 +116,11 @@ ${code}
  * interceptando chamadas de console.log/error/warn para exibi-las na tela.
  */
 function buildJsSandbox(userCode: string): string {
-  const escapedCode = userCode.replace(/<\/script>/g, '<\\/script>')
+  const escapedCode = userCode
+    .replace(/\\/g, '\\\\')
+    .replace(/`/g, '\\`')
+    .replace(/\$/g, '\\$')
+    .replace(/<\/script/gi, '<\\/script')
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -519,12 +525,12 @@ export function ArtifactPanel() {
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    
+
     const rawTitle = activeArtifact?.title || 'artifact'
     const safeTitle = rawTitle.replace(/[^a-z0-9\s-_.]/gi, '')
     const ext = getFileExtension(normalizedType)
     a.download = safeTitle.toLowerCase().endsWith(`.${ext}`) ? safeTitle : `${safeTitle}.${ext}`
-    
+
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -663,14 +669,14 @@ export function ArtifactPanel() {
         <div className="artifact-info">
           {['html', 'svg', 'markdown', 'jsx', 'diagram'].includes(normalizedType) ? (
             <div className="segmented-control">
-              <button 
+              <button
                 className={`segmented-btn custom-tooltip-trigger ${viewMode === 'preview' ? 'active' : ''}`}
                 onClick={() => setViewMode('preview')}
                 data-tooltip={t('artifacts.preview', 'Prévia')}
               >
                 <Eye size={14} />
               </button>
-              <button 
+              <button
                 className={`segmented-btn custom-tooltip-trigger ${viewMode === 'code' ? 'active' : ''}`}
                 onClick={() => setViewMode('code')}
                 data-tooltip={t('artifacts.code', 'Código')}
@@ -681,7 +687,7 @@ export function ArtifactPanel() {
           ) : (
             renderIcon(normalizedType)
           )}
-          
+
           <span className="artifact-title" title={activeArtifact.title}>
             {activeArtifact.title}
             {['html', 'svg', 'markdown', 'jsx', 'diagram'].includes(normalizedType) && (
@@ -722,7 +728,7 @@ export function ArtifactPanel() {
             </div>
           )
         })()}
-        
+
         <div className="artifact-actions">
           {getRunnableLanguage() && (
             <button
@@ -739,34 +745,34 @@ export function ArtifactPanel() {
             </button>
           )}
 
-          <button 
-            className="artifact-action-btn custom-tooltip-trigger" 
-            onClick={handleCopy} 
+          <button
+            className="artifact-action-btn custom-tooltip-trigger"
+            onClick={handleCopy}
             data-tooltip={t('artifacts.copyContent', 'Copiar conteúdo')}
           >
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </button>
-          
-          <button 
-            className="artifact-action-btn custom-tooltip-trigger" 
-            onClick={handleDownload} 
+
+          <button
+            className="artifact-action-btn custom-tooltip-trigger"
+            onClick={handleDownload}
             data-tooltip={t('artifacts.downloadFile', 'Baixar arquivo')}
           >
             <Download size={14} />
           </button>
-          
-          <button 
-            className="artifact-action-btn custom-tooltip-trigger" 
-            onClick={handleOpenNewTab} 
+
+          <button
+            className="artifact-action-btn custom-tooltip-trigger"
+            onClick={handleOpenNewTab}
             data-tooltip={t('artifacts.openNewTab', 'Abrir em nova aba')}
             aria-label={t('artifacts.openNewTab', 'Abrir em nova aba')}
           >
             <ExternalLink size={14} />
           </button>
 
-          <button 
-            className="artifact-action-btn custom-tooltip-trigger" 
-            onClick={() => setIsFullscreen((prev) => !prev)} 
+          <button
+            className="artifact-action-btn custom-tooltip-trigger"
+            onClick={() => setIsFullscreen((prev) => !prev)}
             data-tooltip={isFullscreen ? t('artifacts.exitFullscreen', 'Sair da tela cheia') : t('artifacts.expandFullscreen', 'Tela cheia')}
             aria-label={isFullscreen ? t('artifacts.exitFullscreen', 'Sair da tela cheia') : t('artifacts.expandFullscreen', 'Tela cheia')}
           >
@@ -774,10 +780,10 @@ export function ArtifactPanel() {
           </button>
 
           <div className="artifact-toolbar-divider" />
-          
-          <button 
-            className="artifact-action-btn close-btn custom-tooltip-trigger" 
-            onClick={handleClose} 
+
+          <button
+            className="artifact-action-btn close-btn custom-tooltip-trigger"
+            onClick={handleClose}
             data-tooltip={t('artifacts.closePanel', 'Fechar painel')}
             aria-label={t('artifacts.closePanel', 'Fechar painel')}
           >
@@ -805,10 +811,10 @@ export function ArtifactPanel() {
                 title={activeArtifact.title}
               />
             )}
-            
+
             {normalizedType === 'markdown' && (
               <div className="artifact-markdown-content">
-                <ReactMarkdown 
+                <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   components={{
                     table: ({ node, ...props }) => (
@@ -825,9 +831,9 @@ export function ArtifactPanel() {
 
             {normalizedType === 'svg' && (
               <div className="artifact-svg-content">
-                <img 
-                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanContent)}`} 
-                  alt={activeArtifact.title} 
+                <img
+                  src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(cleanContent)}`}
+                  alt={activeArtifact.title}
                 />
               </div>
             )}
@@ -856,8 +862,8 @@ export function ArtifactPanel() {
                       <strong>{t('artifacts.diagramError', 'Falha ao renderizar diagrama')}</strong>
                     </div>
                     <pre className="artifact-diagram-error-text">{diagramError}</pre>
-                    <button 
-                      className="artifact-diagram-retry-btn" 
+                    <button
+                      className="artifact-diagram-retry-btn"
                       onClick={fetchDiagram}
                     >
                       <RefreshCw size={13} /> {t('common.retry', 'Tentar novamente')}
@@ -865,10 +871,13 @@ export function ArtifactPanel() {
                   </div>
                 )}
                 {!diagramLoading && !diagramError && renderedSvg && (
-                  <div 
-                    className="artifact-diagram-svg-wrap"
-                    dangerouslySetInnerHTML={{ __html: renderedSvg }} 
-                  />
+                  <div className="artifact-diagram-svg-wrap">
+                    <img
+                      src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(renderedSvg)}`}
+                      alt={activeArtifact.title}
+                      style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }}
+                    />
+                  </div>
                 )}
               </div>
             )}
@@ -915,8 +924,8 @@ export function ArtifactPanel() {
                       </span>
                     )}
                   </div>
-                  <button 
-                    className="artifact-console-close" 
+                  <button
+                    className="artifact-console-close"
                     onClick={() => setExecResult(null)}
                     title={t('common.close', 'Fechar')}
                   >

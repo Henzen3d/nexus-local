@@ -2251,6 +2251,17 @@ async def init_db():
             logger.error("[database migration] erro ao normalizar model_rankings: %s", e)
 
         logger.info("[OK] Ranking & Failover & Reasoning tables: initialized")
+    _harden_db_permissions(DB_PATH)
+
+
+def _harden_db_permissions(path: Path) -> None:
+    """Restringe permissões do SQLite (.db, -wal, -shm) a leitura/escrita do dono (0600)."""
+    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        try:
+            if candidate.exists():
+                os.chmod(candidate, 0o600)
+        except OSError:
+            pass
 
 
 PROACTIVE_META_DEFAULTS: dict[str, str] = {

@@ -6,9 +6,22 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Q
 from fastapi.responses import FileResponse
 from backend.database import get_db
 from backend.auth import get_current_user
-from backend.attachments import validate_attachment, save_file, extract_text, get_absolute_path, attachment_url
+from backend.attachments import (
+    ExtractionError,
+    validate_attachment,
+    save_file,
+    extract_text,
+    get_absolute_path,
+    attachment_url,
+)
 from backend.attachments.signing import normalize_rel_path, verify_attachment_signature
 from backend.attachments.storage import STORAGE_DIR
+from backend.attachments.validators import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB
+from backend.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+_UPLOAD_CHUNK_BYTES = 64 * 1024
 
 router = APIRouter(prefix="/api/attachments", tags=["attachments"])
 
@@ -64,8 +77,21 @@ async def upload_attachment(
 ):
     db = await get_db()
     try:
-        # Read file contents
-        contents = await file.read()
+        # Read file contents in bounded chunks to prevent OOM before size check
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_FILE_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Arquivo muito grande. Limite máximo de {MAX_FILE_SIZE_MB}MB.",
+                )
+            chunks.append(chunk)
+        contents = b"".join(chunks)
         size_bytes = len(contents)
         
         # We need a peek of content for MIME detection
@@ -104,7 +130,10 @@ async def upload_attachment(
                 # If extraction fails (e.g. scanned PDF), cleanup file and return error
                 if abs_path.exists():
                     abs_path.unlink()
-                raise HTTPException(status_code=400, detail=f"Falha ao extrair texto do documento: {str(e)}")
+                if isinstance(e, ExtractionError):
+                    raise HTTPException(status_code=400, detail=str(e))
+                logger.warning("[attachments] Falha ao extrair texto (%s): %s", type(e).__name__, e)
+                raise HTTPException(status_code=400, detail="Falha ao extrair texto do documento.")
 
         # Save record in db (user_id = dono do upload; usado na autorização do move)
         await db.execute(

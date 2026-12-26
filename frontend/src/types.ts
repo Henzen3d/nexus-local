@@ -1178,6 +1178,8 @@ export interface ProjectFile {
   version_number?: number
   active_version_id?: string | null
   extractor_version?: string | null
+  content_url?: string
+  download_url?: string
   versions?: ProjectFileVersion[]
 }
 
