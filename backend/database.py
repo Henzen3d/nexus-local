@@ -2254,9 +2254,10 @@ async def init_db():
     _harden_db_permissions(DB_PATH)
 
 
-def _harden_db_permissions(path: Path) -> None:
+def _harden_db_permissions(path: Path | str) -> None:
     """Restringe permissões do SQLite (.db, -wal, -shm) a leitura/escrita do dono (0600)."""
-    for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+    base = Path(path)
+    for candidate in (base, Path(f"{base}-wal"), Path(f"{base}-shm")):
         try:
             if candidate.exists():
                 os.chmod(candidate, 0o600)

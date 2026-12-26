@@ -98,6 +98,7 @@ def test_harden_db_permissions_on_temp_sqlite(tmp_path):
         conn.execute("INSERT INTO t (id) VALUES (1);")
         conn.commit()
         _harden_db_permissions(db_file)
+        _harden_db_permissions(str(db_file))
     finally:
         conn.close()
     assert db_file.exists()

@@ -33,7 +33,7 @@ class BuildContext(unittest.TestCase):
                 path = full[len(app) + 1:]
                 if app == "backend":
                     if path.startswith(("tests/", "scripts/", "storage/")) or path in {
-                        "Dockerfile", ".dockerignore", "pytest.ini", "reset_admin_pwd.py",
+                        "Dockerfile", ".dockerignore", "pytest.ini", "requirements-dev.txt", "reset_admin_pwd.py",
                         "data/test_failover.py", "data/test_scorer.py",
                     } or ".db" in path:
                         continue

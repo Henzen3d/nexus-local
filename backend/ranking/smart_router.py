@@ -923,11 +923,21 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
 
     global _MODEL_CACHE, _MODEL_CACHE_TIME
     now = time.monotonic()
+    has_owner_col = True
+    try:
+        async with db.execute("PRAGMA table_info(providers)") as cur:
+            cols = {row[1] for row in await cur.fetchall()}
+            has_owner_col = "owner_user_id" in cols
+    except Exception:
+        has_owner_col = False
+
     if not user_id and _MODEL_CACHE is not None and (now - _MODEL_CACHE_TIME) < _MODEL_CACHE_TTL:
         models_data = [dict(m) for m in _MODEL_CACHE]
     else:
         joins = ""
-        filters = "m.enabled = 1 AND p.enabled = 1 AND p.owner_user_id IS NULL"
+        owner_filter_global = " AND p.owner_user_id IS NULL" if has_owner_col else ""
+        owner_filter_user = "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) " if has_owner_col else ""
+        filters = f"m.enabled = 1 AND p.enabled = 1{owner_filter_global}"
         params = ()
         hide_unconfirmed = False
         if user_id:
@@ -938,10 +948,10 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
             """
             filters = (
                 "COALESCE(ums.enabled, m.enabled) = 1 AND COALESCE(ups.enabled, p.enabled) = 1 "
-                "AND (p.owner_user_id IS NULL OR p.owner_user_id = ?) "
+                f"{owner_filter_user}"
                 f"AND {USABLE_KEY_CONDITION_SQL}"
             )
-            params = (user_id, user_id, user_id, user_id)
+            params = (user_id, user_id, user_id, user_id) if has_owner_col else (user_id, user_id, user_id)
             hide_unconfirmed = await load_hide_unconfirmed_flag(db)
         query = f"""
             SELECT m.id, m.provider_id, m.name, m.display_name, m.context_length,
@@ -1003,7 +1013,12 @@ async def load_routing_catalog(db: aiosqlite.Connection, user_id: str | None = N
 
     # Quota e ativação de provedores são estados voláteis; mantê-los em tempo real mesmo
     # enquanto o join do catálogo/ranking está em cache (TTL 30s).
-    async with db.execute("SELECT id FROM providers WHERE enabled = 1 AND owner_user_id IS NULL") as cur:
+    enabled_sql = (
+        "SELECT id FROM providers WHERE enabled = 1 AND owner_user_id IS NULL"
+        if has_owner_col
+        else "SELECT id FROM providers WHERE enabled = 1"
+    )
+    async with db.execute(enabled_sql) as cur:
         enabled_provider_ids = {row[0] for row in await cur.fetchall()}
     models_data = [m for m in models_data if m["provider_id"] in enabled_provider_ids]
 

@@ -71,11 +71,18 @@ def _ensure_provider_accessible(row, user_id: str):
 
 
 async def sync_provider_models(provider_id: str, db, custom_api_key: str = None, recompute_scores: bool = True) -> dict:
-    async with db.execute(
-        "SELECT base_url, api_key, enabled, COALESCE(is_custom, 0), COALESCE(is_free, 0), owner_user_id FROM providers WHERE id = ?",
-        (provider_id,),
-    ) as cur:
-        row = await cur.fetchone()
+    try:
+        async with db.execute(
+            "SELECT base_url, api_key, enabled, COALESCE(is_custom, 0), COALESCE(is_free, 0), owner_user_id FROM providers WHERE id = ?",
+            (provider_id,),
+        ) as cur:
+            row = await cur.fetchone()
+    except Exception:
+        async with db.execute(
+            "SELECT base_url, api_key, enabled, 0, COALESCE(is_free, 0), NULL FROM providers WHERE id = ?",
+            (provider_id,),
+        ) as cur:
+            row = await cur.fetchone()
     if not row:
         return {"updated": 0, "skipped": 0, "errors": [f"Provider {provider_id} nao encontrado"]}
     base_url, global_api_key, enabled, is_custom, prov_is_free, owner_user_id = row
