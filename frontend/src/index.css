@@ -5150,6 +5150,17 @@ dialog.nl-dialog-card {
   width: min(var(--nl-dialog-w, 480px), calc(100vw - 32px));
 }
 
+/* "Novo provedor" (modal-card) abre aninhado dentro de nl-dialog-settings.
+   Sem superfície própria o card herdaria background:transparent e ficaria
+   invisível sobre o conteúdo claro das Configurações. */
+dialog.nl-dialog.modal-card {
+  background: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+  animation: modalScaleIn 0.18s ease-out;
+}
+
 dialog.nl-dialog-blur3::backdrop {
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
