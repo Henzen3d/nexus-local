@@ -2,7 +2,7 @@
 
 NexusLocal is a self-hosted, multi-provider AI chat platform built with FastAPI, React, TypeScript, and SQLite. It puts free-tier and commercial LLM APIs behind one local-first web app with WebSocket streaming, automatic failover, project RAG, memory consolidation, web research, and browser automation.
 
-The system runs daily in a household Docker Compose deployment behind a Cloudflare Tunnel.
+The system runs in a local Docker Compose deployment; Cloudflare Tunnel is optional and enabled with the `tunnel` Compose profile.
 
 ![CI](https://github.com/Henzen3d/nexus-local/actions/workflows/ci.yml/badge.svg)
 ![Security Guard](https://github.com/Henzen3d/nexus-local/actions/workflows/protecao-arquivos.yml/badge.svg)
@@ -56,12 +56,26 @@ Generate a secret and put it into `JWT_SECRET=` in `.env`:
 python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
+Pre-create the three SQLite bind-mount files (Compose uses `create_host_path: false` to prevent creating directories instead of database files):
+
+```bash
+# macOS / Linux
+touch backend/nexuslocal.db backend/nexuslocal.db-wal backend/nexuslocal.db-shm
+```
+
+```powershell
+# Windows (PowerShell)
+New-Item -ItemType File -Force backend/nexuslocal.db, backend/nexuslocal.db-wal, backend/nexuslocal.db-shm | Out-Null
+```
+
 Start the stack and create the initial admin user:
 
 ```bash
 docker compose up -d --build
 docker exec -it nexus_backend python backend/reset_admin_pwd.py admin "change-this-password"
 ```
+
+Open `http://localhost:8080`, sign in, and add provider API keys in Settings. To enable the optional Cloudflare Tunnel container (after setting `CLOUDFLARE_TOKEN` in `.env`), run `docker compose --profile tunnel up -d`.
 
 ### Option 2: Local Development
 

@@ -59,12 +59,15 @@ services:
     restart: always
     depends_on:
       - backend
+    ports:
+      - "127.0.0.1:8080:80"
     networks:
       - nexus_net
 
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: nexus_tunnel
+    profiles: ["tunnel"]
     restart: always
     command: tunnel run
     environment:
