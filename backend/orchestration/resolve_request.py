@@ -77,6 +77,73 @@ DEFAULT_MAX_PRECOMMIT_HOLD_MS = (
     or 450.0
 )
 
+_REASONING_TAG_NAMES = ("think", "thinking", "thought", "reasoning", "analysis", "reflection")
+_PRECOMMIT_OPEN_TAG_RE = re.compile(
+    r"<(think|thinking|thought|reasoning|analysis|reflection)\b[^>]*>",
+    re.IGNORECASE,
+)
+_PRECOMMIT_PARTIAL_OPEN_PREFIXES = tuple(f"<{name}" for name in _REASONING_TAG_NAMES)
+
+
+class _PrecommitVisibilityTracker:
+    """Rastreia caracteres de texto público visível fora de tags de raciocínio em O(N)."""
+
+    def __init__(self) -> None:
+        self._open_tag: str | None = None
+        self._close_tail: str = ""
+        self._outside_buf: str = ""
+        self.visible_chars: int = 0
+
+    def feed(self, chunk: str) -> int:
+        if not chunk:
+            return self.current_visible_chars()
+        remaining = chunk
+        while remaining:
+            if self._open_tag is not None:
+                close_marker = f"</{self._open_tag}>"
+                window = self._close_tail + remaining
+                idx = window.lower().find(close_marker)
+                if idx == -1:
+                    self._close_tail = window[-(len(close_marker) - 1):]
+                    return self.visible_chars
+                remaining = window[idx + len(close_marker):]
+                self._open_tag = None
+                self._close_tail = ""
+                continue
+
+            self._outside_buf += remaining
+            remaining = ""
+            match = _PRECOMMIT_OPEN_TAG_RE.search(self._outside_buf)
+            if match:
+                before = self._outside_buf[:match.start()]
+                self.visible_chars += len(before.strip())
+                self._open_tag = match.group(1).lower()
+                self._close_tail = ""
+                remaining = self._outside_buf[match.end():]
+                self._outside_buf = ""
+                continue
+
+        return self.current_visible_chars()
+
+    def current_visible_chars(self) -> int:
+        if self._open_tag is not None or not self._outside_buf:
+            return self.visible_chars
+        trimmed = self._outside_buf.lstrip()
+        if not trimmed:
+            return self.visible_chars
+        low = trimmed.lower()
+        lt_idx = low.rfind("<")
+        if lt_idx != -1 and ">" not in low[lt_idx:]:
+            tail_tag = low[lt_idx:]
+            if any(
+                p.startswith(tail_tag)
+                or tail_tag.startswith(p + " ")
+                or tail_tag.startswith(p + "\t")
+                for p in _PRECOMMIT_PARTIAL_OPEN_PREFIXES
+            ):
+                return self.visible_chars + len(trimmed[:lt_idx].strip())
+        return self.visible_chars + len(trimmed.strip())
+
 
 class _InterTokenTimeoutError(Exception):
     """Sinaliza silêncio prolongado entre tokens após o início do stream (nunca conta como sucesso)."""
@@ -741,6 +808,8 @@ async def stream_from_llm(
                 local_committed = False
                 precommit_buffer: list[str] = []
                 precommit_chars = 0
+                visibility_tracker = _PrecommitVisibilityTracker()
+                precommit_visible_chars = 0
                 local_response = ""
                 token_buffer: list[str] = []
                 last_flush_mono = stream_start_mono
@@ -811,10 +880,19 @@ async def stream_from_llm(
 
                 def commit_if_needed(force: bool = False):
                     nonlocal local_committed, local_response, is_committed
-                    if local_committed:
+                    if local_committed or precommit_visible_chars <= 0:
                         return
-                    elapsed_ms = (time.monotonic() - stream_start_mono) * 1000.0
-                    if force or precommit_chars >= DEFAULT_MIN_COMMIT_CHARS or elapsed_ms >= DEFAULT_MAX_PRECOMMIT_HOLD_MS:
+                    hold_anchor = (
+                        local_first_nonempty_mono
+                        if local_first_nonempty_mono is not None
+                        else stream_start_mono
+                    )
+                    hold_elapsed_ms = (time.monotonic() - hold_anchor) * 1000.0
+                    if (
+                        force
+                        or precommit_visible_chars >= DEFAULT_MIN_COMMIT_CHARS
+                        or hold_elapsed_ms >= DEFAULT_MAX_PRECOMMIT_HOLD_MS
+                    ):
                         local_committed = True
                         is_committed = True
                         if precommit_buffer:
@@ -888,14 +966,17 @@ async def stream_from_llm(
                             tok_str = str(tok) if tok is not None else ""
                             if not tok_str:
                                 continue
+                            precommit_buffer.append(tok_str)
+                            precommit_chars += len(tok_str)
+                            precommit_visible_chars = visibility_tracker.feed(tok_str)
+                            if precommit_visible_chars <= 0:
+                                continue
                             now_mono = time.monotonic()
                             local_first_nonempty_mono = now_mono
                             local_first_token_ms = (now_mono - stream_start_mono) * 1000.0
                             if request_context and hasattr(request_context, "record_phase"):
                                 request_context.record_phase("llm_ttfb", stream_start_perf)
                                 request_context.record_phase(f"llm_ttft_attempt_{measurement_attempt}", stream_start_perf)
-                            precommit_buffer.append(tok_str)
-                            precommit_chars += len(tok_str)
                             commit_if_needed()
                             if local_committed:
                                 await flush_tokens()
@@ -923,9 +1004,14 @@ async def stream_from_llm(
 
                         wait_timeout = inter_remaining
                         precommit_deadline_wait = False
-                        if not local_committed and precommit_buffer:
-                            elapsed_ms = (now_mono - stream_start_mono) * 1000.0
-                            hold_remaining = max(0.0, (DEFAULT_MAX_PRECOMMIT_HOLD_MS - elapsed_ms) / 1000.0)
+                        if not local_committed and precommit_buffer and precommit_visible_chars > 0:
+                            hold_anchor = (
+                                local_first_nonempty_mono
+                                if local_first_nonempty_mono is not None
+                                else stream_start_mono
+                            )
+                            hold_elapsed_ms = (now_mono - hold_anchor) * 1000.0
+                            hold_remaining = max(0.0, (DEFAULT_MAX_PRECOMMIT_HOLD_MS - hold_elapsed_ms) / 1000.0)
                             if hold_remaining <= 0.0:
                                 commit_if_needed(force=True)
                                 await flush_tokens()
@@ -968,6 +1054,7 @@ async def stream_from_llm(
                         if not local_committed:
                             precommit_buffer.append(token_str)
                             precommit_chars += len(token_str)
+                            precommit_visible_chars = visibility_tracker.feed(token_str)
                             commit_if_needed()
                             if local_committed:
                                 await flush_tokens()
@@ -978,7 +1065,7 @@ async def stream_from_llm(
                                 await flush_tokens()
 
                     # Fim natural do stream: se resposta curta não atingiu min_commit_chars, força commit
-                    if not local_committed and precommit_buffer:
+                    if not local_committed and precommit_buffer and precommit_visible_chars > 0:
                         commit_if_needed(force=True)
                     await flush_tokens()
                     return local_response, True, local_first_token_ms, local_committed

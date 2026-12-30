@@ -7,6 +7,7 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock
 
 from backend.orchestration.resolve_request import (
+    _PrecommitVisibilityTracker,
     build_final_model_metadata,
     stream_from_llm,
 )
@@ -333,3 +334,287 @@ async def test_terminal_failure_emits_single_error(temp_db, monkeypatch):
     # Nenhum token emitido
     token_messages = [m for m in sent_messages if m.get("type") == "token"]
     assert len(token_messages) == 0
+
+
+def test_visibility_tracker_handles_reasoning_tags_and_fragments():
+    """Rastreia caracteres visíveis fora de tags de raciocínio, inclusive fragmentadas."""
+    tracker = _PrecommitVisibilityTracker()
+    assert tracker.feed("") == 0
+    assert tracker.feed("   \n\t  ") == 0
+
+    # Tag <think> fragmentada entre chunks + fechamento fragmentado
+    assert tracker.feed("<thi") == 0
+    assert tracker.feed("nk>Pensando bastante aqui com mais de 30 caracteres...") == 0
+    assert tracker.feed("</thi") == 0
+    assert tracker.feed("nk>   \n") == 0
+    assert tracker.feed("Olá") == 3
+
+    # Outras tags de raciocínio suportadas
+    for tag in ("thinking", "thought", "reasoning", "analysis", "reflection"):
+        t = _PrecommitVisibilityTracker()
+        assert t.feed(f"<{tag}>interno muito longo</{tag}>") == 0
+        assert t.feed("   ") == 0
+        assert t.feed("Resposta") == 8
+
+    # HTML comum e comparações com '<' continuam contando como texto visível
+    html_tracker = _PrecommitVisibilityTracker()
+    assert html_tracker.feed("<div>ok</div>") == len("<div>ok</div>")
+
+    cmp_tracker = _PrecommitVisibilityTracker()
+    assert cmp_tracker.feed("2 < 3") == len("2 < 3")
+
+    # Mistura de raciocínio com texto visível na mesma entrega
+    mixed = _PrecommitVisibilityTracker()
+    assert mixed.feed("<think>raciocínio</think>\n\nResposta final!") == len("Resposta final!")
+
+
+def _make_failover_mocks(monkeypatch, primary_stream_factory, backup_stream_factory):
+    """Configura mocks compartilhados para alternar de prov_a/model-a para prov_b/model-b."""
+    from backend.orchestration import resolve_request
+
+    class FakeProviderA:
+        def stream_chat(self, *args, **kwargs):
+            return primary_stream_factory()
+
+    class FakeProviderB:
+        def stream_chat(self, *args, **kwargs):
+            return backup_stream_factory()
+
+    async def fake_get_provider(provider_id, db, user_id=None):
+        return FakeProviderA() if provider_id == "prov_a" else FakeProviderB()
+
+    async def fake_get_model_name(model_id, db):
+        return model_id.split("/")[-1]
+
+    attempt_counter = 0
+
+    class ResolvedMock:
+        def __init__(self, m_id, p_id, was_fb=False):
+            self.model_id = m_id
+            self.provider_id = p_id
+            self.display_name = m_id
+            self.was_failover = was_fb
+            self.failover_reason = "error" if was_fb else None
+            self.failover_tier = "tier1_same_family" if was_fb else None
+
+    async def fake_resolve_model_with_failover(*args, **kwargs):
+        nonlocal attempt_counter
+        attempt_counter += 1
+        if attempt_counter == 1:
+            return ResolvedMock("prov_a/model-a", "prov_a", was_fb=False)
+        return ResolvedMock("prov_b/model-b", "prov_b", was_fb=True)
+
+    monkeypatch.setattr(resolve_request, "get_provider", fake_get_provider)
+    monkeypatch.setattr(resolve_request, "get_model_name", fake_get_model_name)
+    monkeypatch.setattr(resolve_request, "resolve_model_with_failover", fake_resolve_model_with_failover)
+    monkeypatch.setattr(resolve_request, "mark_model_success", AsyncMock())
+    monkeypatch.setattr(resolve_request, "record_request", AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_precommit_empty_and_whitespace_deltas_then_stall_fails_over_silently(temp_db, monkeypatch):
+    """Deltas vazios ou só whitespace seguidos de stall não devem commitar nem vazar tokens."""
+    monkeypatch.setenv("FAILOVER_STREAM_TTFT_TIMEOUT_SECONDS", "0.15")
+    monkeypatch.setenv("FAILOVER_TOTAL_BUDGET_SECONDS", "10")
+    sent_messages = []
+
+    class FakeWebSocket:
+        async def send_json(self, payload):
+            sent_messages.append(payload)
+
+    async def primary_stream():
+        for chunk in ("", "   ", "\n\n"):
+            yield chunk
+        await asyncio.sleep(5.0)
+        yield "tarde demais"
+
+    async def backup_stream():
+        yield "Resposta limpa e completa do modelo reserva."
+
+    _make_failover_mocks(monkeypatch, primary_stream, backup_stream)
+
+    result = await stream_from_llm(
+        ws=FakeWebSocket(),
+        db=temp_db,
+        conversation_id="c-ws-stall",
+        user_id="u1",
+        model_id="prov_a/model-a",
+        provider_id="prov_a",
+        history=[{"role": "user", "content": "Olá"}],
+    )
+
+    assert result is not None
+    assert result[1] == "prov_b/model-b"
+    assert result[0] == "Resposta limpa e completa do modelo reserva."
+    assert result.failover_meta["attempt_count"] == 2
+    assert not any(m.get("type") == "stream_clear" for m in sent_messages)
+    assert not any(m.get("type") == "failover_notice" for m in sent_messages)
+    all_sent_text = "".join(m["content"] for m in sent_messages if m.get("type") == "token")
+    assert all_sent_text == "Resposta limpa e completa do modelo reserva."
+
+
+@pytest.mark.asyncio
+async def test_precommit_reasoning_only_then_stall_fails_over_without_leaking_think(temp_db, monkeypatch):
+    """Stream que emite >24 chars apenas de <think> e trava não deve commitar nem vazar raciocínio."""
+    monkeypatch.setenv("FAILOVER_STREAM_TTFT_TIMEOUT_SECONDS", "0.2")
+    monkeypatch.setenv("FAILOVER_TOTAL_BUDGET_SECONDS", "10")
+    sent_messages = []
+
+    class FakeWebSocket:
+        async def send_json(self, payload):
+            sent_messages.append(payload)
+
+    async def primary_stream():
+        yield "<think>"
+        yield "Analisando profundamente o pedido com mais de quarenta caracteres internos..."
+        await asyncio.sleep(5.0)
+        yield "</think>nunca chega"
+
+    async def backup_stream():
+        yield "Resposta final entregue sem congelamento."
+
+    _make_failover_mocks(monkeypatch, primary_stream, backup_stream)
+
+    result = await stream_from_llm(
+        ws=FakeWebSocket(),
+        db=temp_db,
+        conversation_id="c-think-stall",
+        user_id="u1",
+        model_id="prov_a/model-a",
+        provider_id="prov_a",
+        history=[{"role": "user", "content": "Explique"}],
+    )
+
+    assert result is not None
+    assert result[1] == "prov_b/model-b"
+    assert result[0] == "Resposta final entregue sem congelamento."
+    assert result.failover_meta["attempt_count"] == 2
+    assert not any(m.get("type") == "stream_clear" for m in sent_messages)
+    assert not any(m.get("type") == "failover_notice" for m in sent_messages)
+    all_sent_text = "".join(m["content"] for m in sent_messages if m.get("type") == "token")
+    assert "<think>" not in all_sent_text
+    assert "Analisando profundamente" not in all_sent_text
+    assert all_sent_text == "Resposta final entregue sem congelamento."
+
+
+@pytest.mark.asyncio
+async def test_precommit_reasoning_only_eof_fails_over_silently(temp_db, monkeypatch):
+    """Stream que encerra após emitir apenas <think>...</think> (sem resposta visível) faz failover silencioso."""
+    sent_messages = []
+    cooldown_spy = AsyncMock()
+    monkeypatch.setattr("backend.ranking.canonical.apply_zero_token_cooldown", cooldown_spy)
+
+    class FakeWebSocket:
+        async def send_json(self, payload):
+            sent_messages.append(payload)
+
+    async def primary_stream():
+        yield "<think>Analisando sem gerar resposta final.</think>"
+
+    async def backup_stream():
+        yield "Resposta completa do fallback após EOF só com raciocínio."
+
+    _make_failover_mocks(monkeypatch, primary_stream, backup_stream)
+
+    result = await stream_from_llm(
+        ws=FakeWebSocket(),
+        db=temp_db,
+        conversation_id="c-think-eof",
+        user_id="u1",
+        model_id="prov_a/model-a",
+        provider_id="prov_a",
+        history=[{"role": "user", "content": "Resumo"}],
+    )
+
+    assert result is not None
+    assert result[1] == "prov_b/model-b"
+    assert result[0] == "Resposta completa do fallback após EOF só com raciocínio."
+    assert result.failover_meta["attempt_count"] == 2
+    cooldown_spy.assert_awaited_once()
+    assert cooldown_spy.call_args.args[0] == "prov_a/model-a"
+    assert not any(m.get("type") == "stream_clear" for m in sent_messages)
+    all_sent_text = "".join(m["content"] for m in sent_messages if m.get("type") == "token")
+    assert "<think>" not in all_sent_text
+    assert all_sent_text == "Resposta completa do fallback após EOF só com raciocínio."
+
+
+@pytest.mark.asyncio
+async def test_precommit_preserves_reasoning_prefix_when_visible_text_arrives(temp_db, monkeypatch):
+    """Quando o texto visível chega após <think> fragmentado, o prefixo de raciocínio é preservado intacto."""
+    sent_messages = []
+
+    class FakeWebSocket:
+        async def send_json(self, payload):
+            sent_messages.append(payload)
+
+    async def primary_stream():
+        yield "<thi"
+        yield "nk>Pensamento válido passo a passo.</think>\n\n"
+        yield "Resposta final completa e útil ao usuário."
+
+    async def backup_stream():
+        raise AssertionError("Backup não deveria ser chamado quando o primário entrega texto visível")
+
+    _make_failover_mocks(monkeypatch, primary_stream, backup_stream)
+
+    result = await stream_from_llm(
+        ws=FakeWebSocket(),
+        db=temp_db,
+        conversation_id="c-think-ok",
+        user_id="u1",
+        model_id="prov_a/model-a",
+        provider_id="prov_a",
+        history=[{"role": "user", "content": "Resolva"}],
+    )
+
+    assert result is not None
+    assert result[1] == "prov_a/model-a"
+    assert result.failover_meta["attempt_count"] == 1
+    expected = "<think>Pensamento válido passo a passo.</think>\n\nResposta final completa e útil ao usuário."
+    assert result[0] == expected
+    all_sent_text = "".join(m["content"] for m in sent_messages if m.get("type") == "token")
+    assert all_sent_text == expected
+
+
+@pytest.mark.asyncio
+async def test_precommit_hold_timer_starts_at_first_visible_text_not_stream_start(temp_db, monkeypatch):
+    """O hold pré-commit começa no 1º texto visível, não em stream_start após <think> longo."""
+    from backend.orchestration import resolve_request
+
+    monkeypatch.setattr(resolve_request, "DEFAULT_MAX_PRECOMMIT_HOLD_MS", 120.0)
+    sent_messages = []
+
+    class FakeWebSocket:
+        async def send_json(self, payload):
+            sent_messages.append(payload)
+
+    async def primary_stream():
+        yield "<think>pensando...</think>"
+        await asyncio.sleep(0.16)
+        yield "Err"
+        raise RuntimeError("early crash")
+
+    async def backup_stream():
+        yield "Resposta final saudável após descarte pré-commit."
+
+    _make_failover_mocks(monkeypatch, primary_stream, backup_stream)
+
+    result = await stream_from_llm(
+        ws=FakeWebSocket(),
+        db=temp_db,
+        conversation_id="c-hold-anchor",
+        user_id="u1",
+        model_id="prov_a/model-a",
+        provider_id="prov_a",
+        history=[{"role": "user", "content": "Teste"}],
+    )
+
+    assert result is not None
+    assert result[1] == "prov_b/model-b"
+    assert result[0] == "Resposta final saudável após descarte pré-commit."
+    assert result.failover_meta["attempt_count"] == 2
+    assert not any(m.get("type") == "stream_clear" for m in sent_messages)
+    all_sent_text = "".join(m["content"] for m in sent_messages if m.get("type") == "token")
+    assert "<think>" not in all_sent_text
+    assert "Err" not in all_sent_text
+    assert all_sent_text == "Resposta final saudável após descarte pré-commit."
